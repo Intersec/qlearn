@@ -12,6 +12,21 @@ Changes that wait for a release are not written here. Each one is a file under
 
 <!-- The release script writes new versions under this line. -->
 
+## [0.2.0]
+
+### Added
+
+- **An agent in a devcontainer** — the server also listens on
+  `.learn/server.sock`, so an agent in a container that shares the project
+  reaches the server on your machine with nothing to configure. The user of
+  the container must have your uid.
+
+### Fixed
+
+- A `mermaid` fence in a reply of the agent shows as a diagram, not as raw
+  text. The server refuses a reply with an excerpt, a chart or steps, so the
+  agent puts that block in the page.
+
 ## [0.1.0]
 
 ### Added
