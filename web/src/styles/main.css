@@ -1980,7 +1980,9 @@ a.syllabus-entry:focus-visible {
   font-size: 14px;
   overflow-wrap: anywhere;
 }
-.thread-body > :last-child {
+/* Each part of HTML sits in a div of its own, between the diagrams. */
+.thread-body > :last-child,
+.thread-body > div:last-child > :last-child {
   margin-bottom: 0;
 }
 .thread-waiting {

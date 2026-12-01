@@ -3,8 +3,9 @@
 
 import { computed } from 'vue';
 import type { Thread } from '@/api/types';
-import { clean } from '@/html';
+import { parts } from '@/comment';
 import CommentBox from './CommentBox.vue';
+import DiagramView from './DiagramView.vue';
 
 const props = defineProps<{
   thread: Thread;
@@ -12,9 +13,9 @@ const props = defineProps<{
   reply: (body: string) => Promise<boolean>;
 }>();
 
-// Cleaned once per thread, not at every render.
+// Cut and cleaned once per thread, not at every render.
 const comments = computed(() =>
-  props.thread.comments.map((comment) => ({ ...comment, body: clean(comment.body) })),
+  props.thread.comments.map((comment) => ({ ...comment, parts: parts(comment.body) })),
 );
 
 /** The learner wrote last: the agent owes the next comment. */
@@ -31,8 +32,18 @@ const waiting = computed(() => props.thread.comments.at(-1)?.author === 'learner
       :data-author="comment.author"
     >
       <p class="thread-who">{{ comment.author === 'agent' ? 'Agent' : 'You' }}</p>
-      <!-- eslint-disable-next-line vue/no-v-html -- written by the server, cleaned in html.ts -->
-      <div class="md-doc thread-body" v-html="comment.body" />
+      <div class="md-doc thread-body">
+        <template v-for="(part, n) in comment.parts" :key="n">
+          <!-- eslint-disable-next-line vue/no-v-html -- written by the server, cleaned in comment.ts -->
+          <div v-if="part.kind === 'html'" v-html="part.html" />
+          <!-- The agent hears of no broken diagram: a thread is not a block. -->
+          <DiagramView
+            v-else
+            :block="{ id: `${thread.id}-${at}-${n}`, kind: 'diagram', source: part.source }"
+            :reported="false"
+          />
+        </template>
+      </div>
     </article>
     <!-- A second message before the answer would only ask again. -->
     <p v-if="waiting" class="thread-waiting preparing" role="status">

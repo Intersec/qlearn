@@ -196,9 +196,11 @@ for (const scheme of ['light', 'dark'] as const) {
     const pageQuestion = await pageAsked;
     await agent.reply(
       '1-3',
-      'No. Each server draws its own, so one of them times out **first** and asks for votes.',
+      'No. Each server draws its own, so one of them times out **first** and asks for votes:\n\n' +
+        '```mermaid\nflowchart LR\n  F["Follower"] -->|"times out first"| C["Candidate"]\n' +
+        '  C -->|"wins the votes"| L["Leader"]\n```\n\nThe others are still waiting.',
     );
-    await about.locator('.thread').nth(1).locator('[data-author="agent"]').waitFor();
+    await about.locator('.thread').nth(1).locator('.diagram-svg svg').waitFor();
     await page.getByRole('button', { name: 'Next' }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(OUT, `${scheme}-thread-page.png`) });
 

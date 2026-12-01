@@ -255,3 +255,25 @@ test('the Ask button leaves the commit of an excerpt in reach', async ({ page })
   });
   expect(reached).toBe(true);
 });
+
+test('the page draws a diagram in a comment of the agent, and refuses an excerpt', async ({
+  page,
+}) => {
+  const { agent } = server;
+  await page.goto(server.url);
+  const states = 'The states:\n\n```mermaid\nflowchart TD\n  F["Follower"] --> C["Candidate"]\n```';
+  const opened = await agent.comment('1', states);
+
+  const thread = page.locator('.threads-page .thread');
+  await expect(thread).toHaveAttribute('data-thread', opened.id);
+  await expect(thread.locator('.thread-body > div > p')).toHaveText('The states:');
+  await expect(thread.locator('.diagram-svg svg')).toHaveCount(1);
+  await expect(thread.locator('.diagram-svg svg')).toContainText('Candidate');
+  await expect(thread.locator('.md-diagram')).toHaveCount(0);
+
+  // An excerpt must be read in the repository: the agent pushes the page.
+  await expect(
+    agent.reply(opened.id, 'The code:\n\n```excerpt\npath: src/raft.c\nlines: 1-3\n```'),
+  ).rejects.toThrow(/comment:3: excerpt: a comment cannot show an excerpt/);
+  await expect(thread.locator('.thread-comment')).toHaveCount(1);
+});

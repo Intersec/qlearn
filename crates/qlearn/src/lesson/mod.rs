@@ -308,12 +308,77 @@ pub fn cut(source: &str, within: Within) -> Cut {
 }
 
 /// The HTML of the Markdown of a comment. The HTML of the source is
-/// escaped and a fence is colored, as in a text block.
+/// escaped and a fence is colored, as in a text block. A `mermaid` fence
+/// at the top level is a `pre.md-diagram`, which the page draws.
 pub fn markdown(source: &str) -> String {
     let items: Vec<Item> = Parser::new_ext(source, OPTIONS)
         .into_offset_iter()
         .collect();
-    Writer::new(Highlighter::shared()).node(&items)
+    let mut writer = Writer::new(Highlighter::shared());
+    writer.diagrams = true;
+    writer.node(&items)
+}
+
+/// The errors of a comment of the agent, each with its line. A comment
+/// shows text and diagrams. An excerpt must be read in the repository, and
+/// a chart or steps need the checks of a page, so those go in the page.
+pub fn comment_faults(source: &str) -> Vec<Fault> {
+    let starts = line_starts(source);
+    let line_of = |byte: usize| starts.partition_point(|start| *start <= byte);
+    let mut faults = Vec::new();
+    let mut depth = 0usize;
+    // The open fence of a diagram: its line, whether it sits at the top
+    // level, and its body.
+    let mut diagram: Option<(usize, bool, String)> = None;
+
+    for (event, range) in Parser::new_ext(source, OPTIONS).into_offset_iter() {
+        if let Some((_, _, body)) = diagram.as_mut() {
+            match event {
+                Event::Text(text) => body.push_str(&text),
+                Event::End(TagEnd::CodeBlock) => {
+                    let (line, top, body) = diagram.take().unwrap_or_default();
+                    match top {
+                        true => faults.extend(check_diagram(&body, line).err()),
+                        false => faults.push(Fault {
+                            line,
+                            kind: "diagram",
+                            message: "a diagram cannot sit inside a list or a quote: put it \
+                                      at the top level of the comment"
+                                .to_owned(),
+                        }),
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        let line = line_of(range.start);
+        match fence_kind(&event) {
+            Some("diagram") => diagram = Some((line, depth == 0, String::new())),
+            Some(kind) => faults.push(Fault {
+                line,
+                kind,
+                message: format!(
+                    "a comment cannot show {}: push the page again with it, then say in \
+                     the thread where it is",
+                    match kind {
+                        "excerpt" => "an excerpt",
+                        "chart" => "a chart",
+                        _ => "a steps block",
+                    }
+                ),
+            }),
+            None => {}
+        }
+        // A fence holds no block, so it opens no level.
+        match event {
+            Event::Start(Tag::CodeBlock(_)) | Event::End(TagEnd::CodeBlock) => {}
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    faults
 }
 
 /// What `split` finds in a source.
@@ -976,6 +1041,13 @@ struct Writer<'h> {
     /// A fence or an indented block being read: its language and its code.
     code: Option<(String, String)>,
     highlighter: &'h Highlighter,
+    /// A `mermaid` fence at the top level is a diagram for the page to
+    /// draw. In a page, the split makes it a block of its own instead.
+    diagrams: bool,
+    /// The tags open around the next event.
+    depth: usize,
+    /// The fence being read is a diagram to draw.
+    diagram: bool,
 }
 
 impl<'h> Writer<'h> {
@@ -988,6 +1060,9 @@ impl<'h> Writer<'h> {
             head: false,
             code: None,
             highlighter,
+            diagrams: false,
+            depth: 0,
+            diagram: false,
         }
     }
 
@@ -1009,8 +1084,17 @@ impl<'h> Writer<'h> {
         }
 
         match event {
-            Event::Start(tag) => self.start(tag),
-            Event::End(tag) => self.end(*tag),
+            Event::Start(tag) => {
+                // A fence ends in the branch above, so it opens no level.
+                if !matches!(tag, Tag::CodeBlock(_)) {
+                    self.depth += 1;
+                }
+                self.start(tag)
+            }
+            Event::End(tag) => {
+                self.depth = self.depth.saturating_sub(1);
+                self.end(*tag)
+            }
             Event::Text(text) => self.out.push_str(&escape(text)),
             Event::Code(text) => self.out.push_str(&format!("<code>{}</code>", escape(text))),
             // The agent never puts a tag of its own on the page.
@@ -1044,6 +1128,7 @@ impl<'h> Writer<'h> {
                     }
                     CodeBlockKind::Indented => String::new(),
                 };
+                self.diagram = self.diagrams && self.depth == 0 && language == "mermaid";
                 self.code = Some((language, String::new()));
                 return;
             }
@@ -1159,6 +1244,14 @@ impl<'h> Writer<'h> {
         let Some((language, code)) = self.code.take() else {
             return;
         };
+        if self.diagram {
+            // The page reads the source back from the text of the element.
+            self.out.push_str(&format!(
+                "<pre class=\"md-diagram\"><code>{}</code></pre>",
+                escape(code.trim_end_matches('\n'))
+            ));
+            return;
+        }
         let spans = match language.is_empty() {
             true => Vec::new(),
             false => self.highlighter.spans(&code, &language),
@@ -2079,6 +2172,48 @@ bool grant_vote(struct server *s, int term, int candidate)
         // Two copies of one callout: two ids, one source.
         assert_ne!(found[1].id, found[4].id);
         assert_eq!(found[1].source, found[4].source);
+    }
+
+    #[test]
+    fn a_mermaid_fence_of_a_comment_is_a_diagram_for_the_page() {
+        let html = markdown(
+            "See:\n\n```mermaid\ngraph LR\n  A --> B\n```\n\n- in a list\n\n  ```mermaid\n  graph LR\n  ```\n",
+        );
+
+        assert_eq!(
+            html,
+            "<p>See:</p><pre class=\"md-diagram\"><code>graph LR\n  A --&gt; B</code></pre>\
+             <ul><li><p>in a list</p><pre class=\"md-code\"><code>graph LR</code></pre></li></ul>"
+        );
+    }
+
+    #[test]
+    fn a_comment_refuses_each_block_of_a_page_but_a_diagram() {
+        let source = "Look:\n\n```excerpt\npath: src/raft.c\nlines: 1-3\n```\n\n\
+                      ```mermaid\n```\n\n- a list\n\n  ```mermaid\n  graph LR\n  ```\n\n\
+                      ```chart\n{}\n```\n\n```steps\n{}\n```\n\n\
+                      ```mermaid\ngraph LR\n  A --> B\n```\n\n```c\nint a;\n```\n";
+        let faults: Vec<String> = comment_faults(source)
+            .iter()
+            .map(|fault| fault.display("comment"))
+            .collect();
+
+        assert_eq!(
+            faults,
+            [
+                "comment:3: excerpt: a comment cannot show an excerpt: push the page again \
+                 with it, then say in the thread where it is",
+                "comment:8: diagram: the fence holds no Mermaid source: write the diagram \
+                 inside it",
+                "comment:13: diagram: a diagram cannot sit inside a list or a quote: put it \
+                 at the top level of the comment",
+                "comment:17: chart: a comment cannot show a chart: push the page again with \
+                 it, then say in the thread where it is",
+                "comment:21: steps: a comment cannot show a steps block: push the page again \
+                 with it, then say in the thread where it is",
+            ]
+        );
+        assert!(comment_faults("Once per term.\n\n```mermaid\ngraph LR\n```\n").is_empty());
     }
 
     #[test]

@@ -1541,6 +1541,33 @@ browser, and sends nothing.
 - **The export gives it**, in `course`, so an agent that resumes knows
   where the learner stopped.
 
+## 2026-12-01 — A comment draws a diagram and refuses an excerpt
+
+**Decision.** The page draws a `mermaid` fence at the top level of a
+comment. The server refuses a comment of the agent that holds an
+`excerpt`, a `chart` or a `steps` fence, or a diagram inside a list or a
+quote, with the code `invalidComment`. Section 6 of the design says how.
+
+**Why.** An agent answered a question with a flowchart and an excerpt in
+its reply. The page showed both as raw text. The procedure told the agent
+to push the page again with such a block, but nothing held it to that. A
+diagram in a thread helps the answer, and needs no check that the page
+cannot do. An excerpt must be read in the repository, and a chart or steps
+need the checks of a page.
+
+**Rules.**
+
+- **The server writes a diagram as `pre.md-diagram`**, with the escaped
+  source. The page cuts the comment at each one, cleans each part of HTML
+  with DOMPurify, and draws each diagram with `DiagramView`.
+- **A broken diagram sends no `broken` request.** That request names a
+  block, and a thread is not one. The page shows the error and the source.
+- **The learner is never refused for a fence.** A learner types plain
+  text, and the check would only lose a question. A `mermaid` fence of the
+  learner is drawn too.
+- **The storage format does not change.** The store keeps the Markdown of
+  a comment, so a comment of an earlier release shows its diagram too.
+
 ## Open questions
 
 None.

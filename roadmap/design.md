@@ -629,6 +629,18 @@ type Thread = {
 A question of the learner writes an `ask` request. The agent answers with
 `qlearn reply`. A reply of the learner in the thread asks again.
 
+**The body of a comment** is Markdown, as in a text block: the server
+escapes its HTML and colors its fences. The page draws a `mermaid` fence
+at the top level of a comment, as a diagram (section 4.3). If Mermaid
+refuses the source, the page shows the error in place of the diagram, and
+sends no `broken` request: a thread is not a block. The server refuses a
+comment of the agent that holds an `excerpt`, a `chart` or a `steps`
+fence, or a diagram inside a list or a quote. Those blocks need the
+checks of a page, so the agent pushes the page again with the block. The
+refusal gives each error with its line, in the format of section 4.7, with
+`comment` as the file. The server never refuses a comment of the learner
+for its fences.
+
 The agent opens a thread too, with `qlearn comment`. It does so when it
 must say something outside a lesson: the summary of where the course
 stopped, a recap of the points that the learner is not sure of, the answer

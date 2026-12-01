@@ -1064,6 +1064,7 @@ async fn open_thread(
         ));
     }
     let author = body.author.unwrap_or(Author::Learner);
+    check_comment(author, &text)?;
 
     // Held for the whole change, so two threads never take one id, and a
     // push cannot take the block away under the check.
@@ -1099,6 +1100,19 @@ async fn open_thread(
     Ok(Json(stored.view(&id, lesson::markdown)))
 }
 
+/// Refuse a comment of the agent that holds a block of a page other than a
+/// diagram. The learner types plain text, and loses nothing to a check.
+fn check_comment(author: Author, text: &str) -> Result<(), ApiError> {
+    if author != Author::Agent {
+        return Ok(());
+    }
+    let faults = lesson::comment_faults(text);
+    match faults.is_empty() {
+        true => Ok(()),
+        false => Err(ApiError::invalid_comment(&faults)),
+    }
+}
+
 /// Write in a thread. Answers the thread as the page sees it.
 ///
 /// A reply of the learner asks the agent again, with an `ask` request. A
@@ -1113,6 +1127,7 @@ async fn reply(
     let Json(body) = body.map_err(bad_json)?;
     let text = thread::body(&body.body).map_err(ApiError::bad_request)?;
     let author = body.author.unwrap_or(Author::Learner);
+    check_comment(author, &text)?;
 
     let unknown = || ApiError::not_found(format!("the course holds no thread {id:?}"));
     let (page, _) = thread::split_id(&id).ok_or_else(unknown)?;
@@ -1561,6 +1576,22 @@ impl ApiError {
         Self {
             status: StatusCode::BAD_REQUEST,
             code: "invalidCheatsheet",
+            message: lines.join("\n"),
+        }
+    }
+
+    /// A comment of the agent that fails a check. The message holds one
+    /// line per error, in the format of section 4.7 of the design, with
+    /// `comment` as the file.
+    fn invalid_comment(faults: &[Fault]) -> Self {
+        let lines: Vec<String> = faults
+            .iter()
+            .map(|fault| fault.display("comment"))
+            .collect();
+
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            code: "invalidComment",
             message: lines.join("\n"),
         }
     }
@@ -5496,6 +5527,64 @@ mod tests {
             before
         );
         assert_eq!(state.events.after(None, events::HOLD).await.next, after);
+    }
+
+    /// A comment of the agent shows a diagram, and refuses an excerpt with
+    /// its line, in a new thread and in a reply. The store and the events
+    /// stay as they were. A learner who types the same fence is not refused.
+    #[tokio::test]
+    async fn a_comment_of_the_agent_holds_a_diagram_but_no_excerpt() {
+        let (_dir, state) = with_lesson().await;
+        let (status, opened) = thread_write(
+            &state,
+            "/api/pages/1/threads",
+            serde_json::json!({ "block": null, "author": "agent",
+                                "body": "The states:\n\n```mermaid\ngraph LR\n  A --> B\n```" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{opened}");
+        assert_eq!(
+            opened["comments"][0]["body"],
+            "<p>The states:</p><pre class=\"md-diagram\"><code>graph LR\n  A --&gt; B</code></pre>"
+        );
+        let before = std::fs::read(state.store.dir().join("raft/pages/1.json")).unwrap();
+        let after = state.events.after(None, events::HOLD).await.next;
+
+        let excerpt = "The code:\n\n```excerpt\npath: src/raft.c\nlines: 1-3\n```";
+        for (uri, body) in [
+            (
+                "/api/pages/1/threads",
+                serde_json::json!({ "block": null, "author": "agent", "body": excerpt }),
+            ),
+            (
+                "/api/threads/1-1",
+                serde_json::json!({ "author": "agent", "body": excerpt }),
+            ),
+        ] {
+            let (got, answer) = thread_write(&state, uri, body).await;
+
+            assert_eq!(got, StatusCode::BAD_REQUEST, "{uri}: {answer}");
+            assert_eq!(answer["error"]["code"], "invalidComment", "{uri}");
+            assert_eq!(
+                answer["error"]["message"],
+                "comment:3: excerpt: a comment cannot show an excerpt: push the page again \
+                 with it, then say in the thread where it is",
+                "{uri}"
+            );
+        }
+        assert_eq!(
+            std::fs::read(state.store.dir().join("raft/pages/1.json")).unwrap(),
+            before
+        );
+        assert_eq!(state.events.after(None, events::HOLD).await.next, after);
+
+        let (status, replied) = thread_write(
+            &state,
+            "/api/threads/1-1",
+            serde_json::json!({ "body": excerpt }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{replied}");
     }
 
     /// A push that takes a block away keeps its threads at the end of the

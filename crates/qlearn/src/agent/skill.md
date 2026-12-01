@@ -1315,14 +1315,15 @@ EOF
 ```
 
 - The body is Markdown, as in a page: `inline code`, **bold**, lists, and
-  fences of code. The server escapes HTML. An `excerpt` fence shows as
-  plain code in a comment: to show the code of the repository, push the
-  page again with an excerpt.
+  fences of code. The server escapes HTML.
+- A `mermaid` fence at the top level of the body is a diagram: the page
+  draws it in the thread. A small diagram there answers a question well.
+- The server refuses a comment with an `excerpt`, a `chart` or a `steps`
+  fence. To show the code of the repository, a chart or steps, push the
+  page again with that block, then say in the thread where it is. An
+  unchanged block keeps its id, so its threads stay on it.
 - Answer the question that the learner asked, in a few sentences. Check
   your answer against the code before you write it.
-- If the answer needs a new block, such as an excerpt or a diagram, push
-  the page again with that block, then say in the thread where it is. An
-  unchanged block keeps its id, so its threads stay on it.
 - If the question shows that the learner missed a point, a second quiz on
   the page can check it again.
 
