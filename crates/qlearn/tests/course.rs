@@ -449,6 +449,7 @@ async fn the_address_of_a_dead_server_does_not_block_a_delete() {
         port: 1,
         token: "gone".to_owned(),
         socket: None,
+        worktree_socket: None,
     };
     std::fs::write(
         root.join(".learn/server.json"),

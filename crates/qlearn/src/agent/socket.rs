@@ -6,6 +6,10 @@
 //! with the machine. The directory belongs to the user and nobody else can
 //! enter it, so the socket opens to the user alone. The token is still
 //! asked for, as on the port.
+//!
+//! A devcontainer shares neither `/tmp` nor the network, only the project,
+//! at the same path. So the server also listens in `.learn/`, the socket
+//! of the worktree.
 
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
@@ -26,13 +30,77 @@ pub fn path_for(home: &Home) -> Result<PathBuf> {
 
 /// As `path_for`, under another root, so a test never touches `/tmp`.
 pub fn path_in(root: &Path, home: &Home) -> Result<PathBuf> {
-    let uid = fs::metadata("/proc/self")
-        .context("cannot read who runs this process")?
-        .uid();
+    let uid = uid()?;
     let dir = root.join(format!("qlearn-{uid}"));
 
     private_dir(&dir, uid)?;
     Ok(dir.join(format!("{}.sock", home.worktree)))
+}
+
+/// The socket of the worktree, `.learn/server.sock`, its directory checked
+/// first.
+pub fn worktree_path(home: &Home) -> Result<PathBuf> {
+    worktree_dir(&home.dir, uid()?)?;
+    Ok(home.dir.join("server.sock"))
+}
+
+fn uid() -> Result<u32> {
+    Ok(fs::metadata("/proc/self")
+        .context("cannot read who runs this process")?
+        .uid())
+}
+
+/// The socket file has mode `0600`, so `.learn/` need not be private. But
+/// whoever can write to it can put a socket of their own in its place, and
+/// take the token. The group may write: with `umask 002`, the default of
+/// Ubuntu, that group is the user alone.
+fn worktree_dir(dir: &Path, uid: u32) -> Result<()> {
+    let meta =
+        fs::symlink_metadata(dir).with_context(|| format!("cannot read {}", dir.display()))?;
+    if !meta.is_dir() {
+        bail!("{} is not a directory", dir.display());
+    }
+    if meta.uid() != uid {
+        bail!("{} belongs to another user", dir.display());
+    }
+    if meta.permissions().mode() & 0o002 != 0 {
+        bail!("run `chmod o-w {}`: others can write to it", dir.display());
+    }
+    Ok(())
+}
+
+/// The longest path that a Unix socket takes, without its final zero byte.
+const PATH_MAX: usize = 107;
+
+/// The path to bind or to connect a socket at: the path itself, or the
+/// same file relative to the working directory when it is too long for a
+/// socket. A worktree can be deep, and `.learn/` sits in it.
+pub fn reachable(path: &Path) -> Result<PathBuf> {
+    if path.as_os_str().len() <= PATH_MAX {
+        return Ok(path.to_path_buf());
+    }
+    let cwd = std::env::current_dir().context("cannot read the working directory")?;
+    let relative = relative_to(path, &cwd);
+    if relative.as_os_str().len() > PATH_MAX {
+        bail!("{} is too long for a Unix socket", path.display());
+    }
+    Ok(relative)
+}
+
+/// `path` seen from `from`, both absolute.
+fn relative_to(path: &Path, from: &Path) -> PathBuf {
+    let path: Vec<_> = path.components().collect();
+    let from: Vec<_> = from.components().collect();
+    let common = path.iter().zip(&from).take_while(|(a, b)| a == b).count();
+
+    let mut out = PathBuf::new();
+    for _ in common..from.len() {
+        out.push("..");
+    }
+    for part in &path[common..] {
+        out.push(part);
+    }
+    out
 }
 
 /// Make the directory, or check the one that is there.
@@ -167,5 +235,60 @@ mod tests {
 
         clear(&path);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn the_socket_of_the_worktree_sits_in_learn() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(".learn");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o775)).unwrap();
+        let home = Home {
+            dir: dir.clone(),
+            ..home()
+        };
+
+        assert_eq!(worktree_path(&home).unwrap(), dir.join("server.sock"));
+    }
+
+    #[test]
+    fn a_learn_that_others_can_write_to_has_no_socket() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(".learn");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+
+        let error = worktree_dir(&dir, uid()).unwrap_err();
+        assert!(error.to_string().contains("chmod o-w"), "{error}");
+        assert_eq!(mode(&dir), 0o777, "the directory is left as it is");
+
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        // A test cannot make a directory that another user owns.
+        let error = worktree_dir(&dir, uid() + 1).unwrap_err();
+        assert!(error.to_string().contains("another user"), "{error}");
+    }
+
+    #[test]
+    fn a_long_path_is_reached_from_the_working_directory() {
+        let cwd = Path::new("/home/u/myproject/src");
+        assert_eq!(
+            relative_to(Path::new("/home/u/myproject/.learn/server.sock"), cwd),
+            Path::new("../.learn/server.sock")
+        );
+        assert_eq!(
+            relative_to(Path::new("/home/u/myproject/src/.learn/server.sock"), cwd),
+            Path::new(".learn/server.sock")
+        );
+
+        let short = Path::new("/r/.learn/server.sock");
+        assert_eq!(reachable(short).unwrap(), short);
+        let cwd = std::env::current_dir().unwrap();
+        let deep = cwd.join("d".repeat(90)).join("server.sock");
+        assert_eq!(
+            reachable(&deep).unwrap(),
+            Path::new(&"d".repeat(90)).join("server.sock")
+        );
+        let too_deep = cwd.join("d".repeat(100)).join("server.sock");
+        assert!(reachable(&too_deep).is_err());
     }
 }

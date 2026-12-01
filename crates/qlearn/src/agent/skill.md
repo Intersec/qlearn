@@ -89,11 +89,11 @@ letters, digits and hyphens, such as `raft-election`.
    - If your commands do not run in a sandbox, you may start it yourself,
      in the background, from the worktree, or from the directory of the
      course outside a repository.
-   - If your commands run in a sandbox, never start the server yourself. A
-     server that starts in the sandbox runs in a network of its own, and
-     the browser of the learner cannot reach it. Your commands reach the
-     server of the learner through its Unix socket under `/tmp`, with
-     nothing to configure.
+   - If your commands run in a sandbox or in a container, never start the
+     server yourself. A server that starts there runs in a network of its
+     own, and the browser of the learner cannot reach it. Your commands
+     reach the server of the learner through its Unix socket, under `/tmp`
+     or in `.learn/`, with nothing to configure.
    - If a server already runs on this worktree, `qlearn` prints its course
      and its address, and stops. That is not an error. If its course is
      your slug, use that server. If it is another course, ask the learner

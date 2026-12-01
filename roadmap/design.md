@@ -13,6 +13,7 @@ qlearn [<slug>] [options]
     |-- read .learn/<slug>/, or create the course
     |-- start the server          127.0.0.1:<random port>
     |                             /tmp/qlearn-<uid>/<worktree-id>.sock
+    |                             .learn/server.sock
     `-- open the browser          http://127.0.0.1:<port>/?t=<token>
 ```
 
@@ -73,6 +74,22 @@ server refuses it when another user owns it or others can enter it. The
 socket has mode `0600`. The token is asked for there as on the port.
 `<worktree-id>` is the first 16 hexadecimal characters of the SHA-256 of
 the real path of the top level directory of the worktree.
+
+**The socket of the worktree.** A devcontainer shares the project with
+the machine, at the same path, but not the network nor `/tmp`. So the
+server also listens on `.learn/server.sock`, with mode `0600`, and asks
+for the token there too. A process of the container reaches it only with
+the uid of the learner, or as root. If another user owns `.learn/`, or if
+others can write to it, the server refuses it for this socket, goes on
+without it, and says so. The group may write to it. A path longer than
+107 bytes, the limit of a socket path, is bound and reached relative to
+the working directory of each process.
+
+The commands of the agent try the socket under `/tmp`, then the socket of
+the worktree, then the port. A missing socket leads to the next one. A
+socket that refuses the connection means that its server is gone. The
+command then stops, so the token never reaches a process that holds the
+port by now.
 
 **In a sandbox, the learner starts the server.** A server that the agent
 starts inside a sandbox cannot be reached by the browser. The procedure of
@@ -886,6 +903,7 @@ saves an export first.
 ```
 .learn/
   server.json               where the server listens, mode 0600, removed at stop
+  server.sock               the socket of the worktree, removed at stop
   <slug>/
     course.json             the course, the syllabus, the findings
     points.json             the points and their results
@@ -901,7 +919,8 @@ saves an export first.
 ```
 
 ```json
-{ "pid": 41207, "port": 38412, "token": "...", "socket": "/tmp/qlearn-1000/c710c85489f3b4c3.sock" }
+{ "pid": 41207, "port": 38412, "token": "...", "socket": "/tmp/qlearn-1000/c710c85489f3b4c3.sock",
+  "worktree_socket": "/home/u/myproject/.learn/server.sock" }
 ```
 
 **The server is the only writer**, except for `notes/`. The agent writes its

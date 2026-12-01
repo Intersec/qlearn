@@ -98,7 +98,8 @@ Two rules that no tool enforces:
   agent writes through the commands of the binary.
 - **The server binds `127.0.0.1` only**, with a session token. Beside it, a
   Unix socket in a directory that only the user can enter, for an agent in a
-  sandbox, with the same token.
+  sandbox, and `.learn/server.sock`, for an agent in a container. Both are
+  mode `0600` and ask for the same token.
 - **An excerpt is read, never typed.** The server reads its lines in the
   object database, submodules included, and refuses a page whose excerpt
   does not match the code.

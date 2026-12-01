@@ -23,6 +23,11 @@ pub struct Address {
     /// is out of its network. Absent when the server could not make one.
     #[serde(default)]
     pub socket: Option<String>,
+    /// The socket in `.learn/`, which an agent in a container can reach
+    /// when it shares neither the network nor `/tmp`. Absent when the
+    /// server could not make it.
+    #[serde(default)]
+    pub worktree_socket: Option<String>,
 }
 
 impl Address {
@@ -101,6 +106,7 @@ mod tests {
             port,
             token: "abc".to_owned(),
             socket: Some("/tmp/qlearn-1000/c710c85489f3b4c3.sock".to_owned()),
+            worktree_socket: Some("/home/u/myproject/.learn/server.sock".to_owned()),
         }
     }
 
@@ -127,6 +133,7 @@ mod tests {
                 "port": 38412,
                 "token": "abc",
                 "socket": "/tmp/qlearn-1000/c710c85489f3b4c3.sock",
+                "worktree_socket": "/home/u/myproject/.learn/server.sock",
             })
         );
     }

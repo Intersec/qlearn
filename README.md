@@ -173,6 +173,12 @@ If Claude Code runs commands in a sandbox, start `qlearn` yourself, in your
 own terminal. The agent commands reach your server through its Unix socket
 under `/tmp`, which the sandbox shares with your machine.
 
+The same holds for an agent in a devcontainer that shares the project at
+the same path. The server also listens on `.learn/server.sock`, and the
+agent commands in the container find it there. The user of the container
+must have your uid, and the container must run the same release of
+qlearn as your machine.
+
 A directory of `.learn/` without `course.json` is not a course of qlearn,
 and qlearn refuses it. Start a new course with a new slug.
 

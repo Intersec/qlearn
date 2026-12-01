@@ -5,7 +5,8 @@
 //! as the agent, through the server, so the server stays the only writer
 //! of the store and the page hears of every write. None of them starts a
 //! server. The server says where it listens in `.learn/server.json`, and
-//! listens on a Unix socket too, for an agent whose network is its own.
+//! listens on two Unix sockets too, for an agent whose network is its own:
+//! one under `/tmp` for a sandbox, one in `.learn/` for a container.
 
 pub mod address;
 pub mod client;
@@ -536,12 +537,19 @@ async fn reach(home: &Home, deadline: Instant) -> Result<(Client, String)> {
 }
 
 /// Write the address of this server, for the commands of the agent.
-pub fn announce(home: &Home, port: u16, token: &str, socket: Option<&Path>) -> Result<Address> {
+pub fn announce(
+    home: &Home,
+    port: u16,
+    token: &str,
+    socket: Option<&Path>,
+    worktree_socket: Option<&Path>,
+) -> Result<Address> {
     let address = Address {
         pid: std::process::id(),
         port,
         token: token.to_owned(),
         socket: socket.map(|path| path.display().to_string()),
+        worktree_socket: worktree_socket.map(|path| path.display().to_string()),
     };
     address::write(home, &address)?;
 
@@ -637,6 +645,7 @@ mod tests {
             port: 1,
             token: "abc".to_owned(),
             socket: Some(path.display().to_string()),
+            worktree_socket: None,
         };
         address::write(&home, &hung).unwrap();
 

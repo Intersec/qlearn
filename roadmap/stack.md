@@ -1568,6 +1568,49 @@ need the checks of a page.
 - **The storage format does not change.** The store keeps the Markdown of
   a comment, so a comment of an earlier release shows its diagram too.
 
+## 2026-12-01 — The server also listens in `.learn/`, for a container
+
+**Decision.** The server listens on a second Unix socket,
+`.learn/server.sock`. `server.json` names it in a new field,
+`worktree_socket`. It is on by default. Section 1 of the design says how.
+
+**Why.** An agent in a devcontainer cannot reach the server on the
+machine of the learner. The container has its own network and its own
+`/tmp`, so the port and the socket under `/tmp` are out of its reach. It
+shares the project at the same path, so it reads `.learn/server.json`
+and can reach a socket in `.learn/`.
+
+**Rules.**
+
+- **A command of the agent tries `socket`, then `worktree_socket`, then
+  the port.** It goes to the next one when a socket is missing. A socket
+  that refuses the connection means that the server is gone, as before.
+- **The socket has mode `0600`.** A process in the container reaches it
+  only with the uid of the learner, or as root. The token is asked for
+  there, as on the port.
+- **The server refuses `.learn/` for the socket** if another user owns
+  it or if others can write to it. It goes on without that socket, and
+  says so. The group may write to it: with `umask 002`, the default of
+  Ubuntu, `.learn/` has mode `0775`.
+- **A path longer than 107 bytes is bound and reached relative to the
+  working directory** of each process.
+- **The server removes the socket when it stops.** A crash leaves it
+  behind, and the next server removes it under the claim on the worktree.
+- **The storage format does not change.** `course.json` stays the same.
+  A command of an earlier release ignores the new field, so the container
+  and the machine must run the same release.
+
+**Rejected:**
+
+- **One socket in `.learn/` only.** The path under `/tmp` always fits in
+  a socket path, and agents in a sandbox reach the server through it
+  today.
+- **`<git-dir>/qlearn/`.** It breaks the rule that the
+  server writes under `.learn/` only, and a course outside a repository
+  has no git directory.
+- **An opt-in flag.** A learner would forget it, and the server would
+  look like it does not run.
+
 ## Open questions
 
 None.

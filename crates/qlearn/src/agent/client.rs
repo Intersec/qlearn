@@ -5,6 +5,7 @@
 //! takes, and it costs no dependency.
 
 use std::io::ErrorKind;
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -120,10 +121,14 @@ impl Client {
             length = payload.len(),
         );
 
-        // The socket first: it is the way in from a sandbox, where the port
-        // is in another network.
-        if let Some(socket) = &self.address.socket {
-            match UnixStream::connect(socket).await {
+        // The sockets first: they are the way in from a sandbox or a
+        // container, where the port is in another network.
+        let sockets = [&self.address.socket, &self.address.worktree_socket];
+        for socket in sockets.into_iter().flatten() {
+            let Ok(path) = super::socket::reachable(Path::new(socket)) else {
+                continue;
+            };
+            match UnixStream::connect(path).await {
                 Ok(mut stream) => return talk(&mut stream, &request).await,
                 // The socket is there and nothing listens: its server is
                 // gone, and the port may be another user's by now. The
@@ -131,7 +136,8 @@ impl Client {
                 Err(error) if error.kind() == ErrorKind::ConnectionRefused => {
                     return Err(error).context(NO_SERVER);
                 }
-                // A sandbox may hide `/tmp` and still share the network.
+                // A sandbox may hide `/tmp` and still share the network,
+                // and a container shares `.learn/` and not `/tmp`.
                 Err(_) => {}
             }
         }
@@ -279,6 +285,7 @@ mod tests {
             port,
             token: "abc".to_owned(),
             socket: Some(socket.display().to_string()),
+            worktree_socket: None,
         })
     }
 
@@ -315,5 +322,31 @@ mod tests {
             .await;
 
         assert_eq!(answer.unwrap(), serde_json::json!({}));
+    }
+
+    /// A container shares `.learn/` and not `/tmp`: the socket of the
+    /// worktree answers, and the port, where anyone listens, is not tried.
+    #[tokio::test]
+    async fn a_container_reaches_the_socket_of_the_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0; 4096];
+                let _ = stream.read(&mut request).await;
+                let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 11\r\n\r\n{\"unix\":1}\n";
+                let _ = stream.write_all(answer).await;
+            }
+        });
+        let port = anyone_on_a_port().await;
+        let client = Client::new(Address {
+            worktree_socket: Some(path.display().to_string()),
+            ..client(port, &dir.path().join("hidden.sock")).address
+        });
+
+        let answer = client.get("/api/session").await;
+
+        assert_eq!(answer.unwrap(), serde_json::json!({"unix": 1}));
     }
 }

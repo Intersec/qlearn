@@ -488,6 +488,7 @@ async fn serve(
         home,
         address: None,
         socket: None,
+        worktree_socket: None,
     };
 
     // The loopback address only. Never another interface.
@@ -512,11 +513,29 @@ async fn serve(
             None
         }
     };
+    // The way in for an agent in a container, which shares `.learn/` and
+    // not `/tmp`.
+    let in_worktree = match worktree_listener(home) {
+        Ok((listener, path)) => {
+            leftovers.worktree_socket = Some(path);
+            Some(listener)
+        }
+        Err(error) => {
+            eprintln!("qlearn: an agent in a container will not reach this server: {error:#}");
+            None
+        }
+    };
 
     // The commands of an agent find the server here. The course still
     // works without them, so a file that cannot be written only gives a
     // warning.
-    match agent::announce(home, addr.port(), &token, leftovers.socket.as_deref()) {
+    match agent::announce(
+        home,
+        addr.port(),
+        &token,
+        leftovers.socket.as_deref(),
+        leftovers.worktree_socket.as_deref(),
+    ) {
         Ok(address) => leftovers.address = Some(address),
         Err(error) => {
             eprintln!("qlearn: the commands of an agent will not find this server: {error:#}");
@@ -556,14 +575,18 @@ async fn serve(
     let on_port = axum::serve(listener, app.clone())
         .with_graceful_shutdown(on_stop(stopped.clone()))
         .into_future();
-    let on_unix = async {
-        match unix {
-            Some(listener) => {
-                axum::serve(listener, app)
-                    .with_graceful_shutdown(on_stop(stopped.clone()))
-                    .await
+    let on_unix = |listener: Option<UnixListener>| {
+        let app = app.clone();
+        let stopped = stopped.clone();
+        async move {
+            match listener {
+                Some(listener) => {
+                    axum::serve(listener, app)
+                        .with_graceful_shutdown(on_stop(stopped))
+                        .await
+                }
+                None => Ok(()),
             }
-            None => Ok(()),
         }
     };
     // A request that still hangs after the stop gets a few seconds, no more.
@@ -572,8 +595,10 @@ async fn serve(
         tokio::time::sleep(GRACE).await;
     };
     let served = tokio::select! {
-        (port, unix) = async { tokio::join!(on_port, on_unix) } => {
-            port.and(unix).context("the server stopped with an error")
+        (port, unix, worktree) = async {
+            tokio::join!(on_port, on_unix(unix), on_unix(in_worktree))
+        } => {
+            port.and(unix).and(worktree).context("the server stopped with an error")
         }
         () = deadline => Ok(()),
     };
@@ -649,6 +674,7 @@ struct Leftovers<'a> {
     home: &'a Home,
     address: Option<Address>,
     socket: Option<PathBuf>,
+    worktree_socket: Option<PathBuf>,
 }
 
 impl Drop for Leftovers<'_> {
@@ -656,7 +682,7 @@ impl Drop for Leftovers<'_> {
         if let Some(address) = &self.address {
             agent::address::remove(self.home, address);
         }
-        if let Some(path) = &self.socket {
+        for path in [&self.socket, &self.worktree_socket].into_iter().flatten() {
             socket::clear(path);
         }
     }
@@ -667,6 +693,14 @@ fn unix_listener(home: &Home) -> Result<(UnixListener, PathBuf)> {
     let path = socket::path_for(home)?;
 
     Ok((socket::bind(&path)?, path))
+}
+
+/// A Unix socket for the server in `.learn/`. The caller holds the claim
+/// on the worktree, so `.learn/` exists.
+fn worktree_listener(home: &Home) -> Result<(UnixListener, PathBuf)> {
+    let path = socket::worktree_path(home)?;
+
+    Ok((socket::bind(&socket::reachable(&path)?)?, path))
 }
 
 /// Show the course in the browser of the user.

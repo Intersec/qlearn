@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Child;
 
 use qlearn::agent::address::Address;
@@ -16,7 +16,7 @@ use qlearn::agent::client::Client;
 use common::{address, build_repo, interrupt, qlearn, read_url, send, stop};
 
 #[tokio::test]
-async fn a_server_answers_on_its_port_and_its_socket_and_cleans_up_at_stop() {
+async fn a_server_answers_on_its_port_and_its_sockets_and_cleans_up_at_stop() {
     let repo = build_repo();
     let mut server = qlearn(repo.path(), &["raft", "--no-open", "--port", "0"])
         .spawn()
@@ -30,24 +30,41 @@ async fn a_server_answers_on_its_port_and_its_socket_and_cleans_up_at_stop() {
     assert_eq!(written.pid, server.id().unwrap());
     let socket = written.socket.clone().expect("the server made its socket");
     assert!(socket.starts_with("/tmp/qlearn-"), "{socket}");
+    let in_worktree = written
+        .worktree_socket
+        .clone()
+        .expect("the server made the socket of the worktree");
+    assert_eq!(
+        Path::new(&in_worktree),
+        repo.path().join(".learn/server.sock")
+    );
 
     let check = |session: Value| {
         assert_eq!(session["course"]["slug"], "raft");
         assert_eq!(session["version"], qlearn::version::LONG);
     };
-    // Each way in alone. The client takes the socket first, so port 1,
-    // where nothing listens, shows that the socket answered.
+    // Each way in alone. The client takes the sockets first, so port 1,
+    // where nothing listens, shows that a socket answered.
     let tcp = Client::new(Address {
         socket: None,
+        worktree_socket: None,
         ..written.clone()
     });
     check(tcp.get("/api/session").await.unwrap());
     let unix = Client::new(Address {
         port: 1,
+        worktree_socket: None,
         ..written.clone()
     });
     check(unix.get("/api/session").await.unwrap());
-    for stranger in [&tcp, &unix] {
+    // A container sees no `/tmp` of the machine.
+    let container = Client::new(Address {
+        port: 1,
+        socket: Some("/nonexistent/qlearn.sock".to_owned()),
+        ..written.clone()
+    });
+    check(container.get("/api/session").await.unwrap());
+    for stranger in [&tcp, &unix, &container] {
         let stranger = Client::new(Address {
             token: "wrong".to_owned(),
             ..stranger.address().clone()
@@ -76,6 +93,38 @@ async fn a_server_answers_on_its_port_and_its_socket_and_cleans_up_at_stop() {
         !Path::new(&socket).exists(),
         "the socket is removed at stop"
     );
+    assert!(
+        !Path::new(&in_worktree).exists(),
+        "the socket of the worktree is removed at stop"
+    );
+}
+
+/// `.learn/` that anyone can write to gets no socket. The course goes on,
+/// and the learner reads why.
+#[tokio::test]
+async fn a_learn_that_others_can_write_to_gets_no_socket() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = build_repo();
+    let dir = repo.path().join(".learn");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let mut server = qlearn(repo.path(), &["raft", "--no-open"]).spawn().unwrap();
+    read_url(&mut server).await;
+
+    let written = address(repo.path());
+    assert_eq!(written.worktree_socket, None);
+    assert!(!dir.join("server.sock").exists());
+    Client::new(written)
+        .get("/api/session")
+        .await
+        .expect("the server answers");
+
+    let mut stderr = server.stderr.take().unwrap();
+    assert!(interrupt(server).await.success());
+    let mut said = String::new();
+    stderr.read_to_string(&mut said).await.unwrap();
+    assert!(said.contains("chmod o-w"), "{said}");
 }
 
 #[tokio::test]
@@ -87,6 +136,7 @@ async fn an_address_left_by_a_crash_counts_as_no_server() {
         port: 1,
         token: "gone".to_owned(),
         socket: None,
+        worktree_socket: None,
     };
     std::fs::write(
         repo.path().join(".learn/server.json"),
@@ -112,9 +162,11 @@ async fn sigterm_and_sighup_clean_up_as_ctrl_c_does() {
         let repo = build_repo();
         let mut server = qlearn(repo.path(), &["raft", "--no-open"]).spawn().unwrap();
         read_url(&mut server).await;
-        let socket = address(repo.path())
-            .socket
-            .expect("the server made its socket");
+        let written = address(repo.path());
+        let socket = written.socket.expect("the server made its socket");
+        let in_worktree = written
+            .worktree_socket
+            .expect("the server made the socket of the worktree");
 
         let status = stop(server, signal).await;
 
@@ -124,6 +176,7 @@ async fn sigterm_and_sighup_clean_up_as_ctrl_c_does() {
             "SIG{signal}"
         );
         assert!(!Path::new(&socket).exists(), "SIG{signal}");
+        assert!(!Path::new(&in_worktree).exists(), "SIG{signal}");
     }
 }
 
