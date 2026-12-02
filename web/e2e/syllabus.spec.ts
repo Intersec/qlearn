@@ -147,3 +147,19 @@ test('on a narrow screen, the syllabus opens over the page', async ({ page }) =>
   await expect(column).toBeVisible();
   await expect(toggle).toBeHidden();
 });
+
+test('a syllabus taller than the screen scrolls alone, never the window', async ({ page }) => {
+  // The column holds hidden text for a screen reader. Out of the flow, it
+  // must stay inside the column, or the window gets a scroll bar too.
+  await page.setViewportSize({ width: 1200, height: 240 });
+  await page.goto(server.url);
+  await expect(heading(page)).toHaveText('The election timer');
+
+  const column = page.getByRole('navigation', { name: 'Syllabus' });
+  expect(await column.evaluate((nav) => nav.scrollHeight > nav.clientHeight)).toBe(true);
+  const { tall, high } = await page.evaluate(() => ({
+    tall: document.documentElement.scrollHeight,
+    high: window.innerHeight,
+  }));
+  expect(tall).toBe(high);
+});
