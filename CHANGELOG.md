@@ -12,6 +12,27 @@ Changes that wait for a release are not written here. Each one is a file under
 
 <!-- The release script writes new versions under this line. -->
 
+## [0.3.0]
+
+### Added
+
+- **Start a course in the page** — `qlearn` with no argument opens a page
+  that asks for the subject, the goal, your level, the length and the kind of
+  quizzes. Then run `/qlearn` in Claude Code with no argument: the agent reads
+  your answers. The page also lists your courses, to open one again.
+
+### Changed
+
+- `qlearn` with no argument no longer opens the only course of `.learn/`. It
+  opens the page that lists the courses. `qlearn <slug>` opens a course as
+  before.
+
+### Fixed
+
+- A syllabus taller than the screen no longer lengthens the window. The window
+  had a second scroll bar, and scrolling it moved the top bar out of sight and
+  showed an empty band at the bottom.
+
 ## [0.2.0]
 
 ### Added
