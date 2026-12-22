@@ -376,7 +376,11 @@ pub struct AgentStatus {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
-    pub course: Course,
+    /// None on the home page, before the learner opens a course.
+    pub course: Option<Course>,
+    /// The courses of `.learn/`, on the home page only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub courses: Option<Vec<CourseEntry>>,
     /// The page that the agent pushed last, or None before the first push.
     /// The page opens on it when the address names no page.
     pub current: Option<String>,
@@ -397,6 +401,76 @@ pub struct Session {
     // A server of an earlier release sends none.
     #[serde(default)]
     pub server: String,
+}
+
+/// A course of `.learn/`, as the home page lists it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CourseEntry {
+    pub slug: String,
+    /// The slug, when `course.json` cannot be read.
+    pub title: String,
+    pub status: Option<CourseStatus>,
+    pub updated: Option<String>,
+    /// Why the course cannot open, or None.
+    pub problem: Option<String>,
+}
+
+/// What the learner says of a new course on the home page.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CourseStart {
+    pub subject: String,
+    #[serde(default)]
+    pub goal: String,
+    pub level: Level,
+    pub length: Length,
+    pub quiz_mode: QuizMode,
+}
+
+/// What the learner knows of the subject.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Level {
+    New,
+    Theory,
+    Code,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Length {
+    Short,
+    Complete,
+}
+
+impl CourseStart {
+    /// The profile of the course: the agent adds the background to it.
+    pub fn profile(&self) -> String {
+        let level = match self.level {
+            Level::New => "never heard of the subject",
+            Level::Theory => "knows the theory",
+            Level::Code => "knows some of the code",
+        };
+        let length = match self.length {
+            Length::Short => "short course",
+            Length::Complete => "complete course",
+        };
+        format!("- Level: {level}\n- Length: {length}\n")
+    }
+}
+
+/// The course that the learner started or opened on the home page.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StartedCourse {
+    pub slug: String,
+    pub title: String,
+    pub goal: String,
+    pub profile: String,
+    pub quiz_mode: QuizMode,
+    /// `new`: nothing is written yet. Any other status is a resume.
+    pub status: CourseStatus,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1175,6 +1249,8 @@ pub enum EventKind {
     /// The learner sent a part of a quiz. The other tabs of the page read
     /// it again. Only the last part makes an `answer` request.
     Answered,
+    /// The learner started or opened a course on the home page.
+    Start,
     Next,
     Answer,
     Ask,
@@ -1187,7 +1263,7 @@ impl EventKind {
     pub fn is_request(self) -> bool {
         matches!(
             self,
-            Self::Next | Self::Answer | Self::Ask | Self::Chosen | Self::Broken
+            Self::Start | Self::Next | Self::Answer | Self::Ask | Self::Chosen | Self::Broken
         )
     }
 }
@@ -1216,6 +1292,9 @@ pub struct Event {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum Detail {
+    /// `start`: the course that the learner started or opened on the home
+    /// page.
+    Start { course: StartedCourse },
     /// `next`: the page that the learner left.
     Next { left: PageName },
     /// `broken`: the block that the page cannot draw, and why. The event

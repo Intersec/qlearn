@@ -20,11 +20,11 @@ export interface Running {
  * Start qlearn on a fresh fixture and wait for the address it prints.
  *
  * The token is read from that line rather than forced in: the test walks the
- * same path as a learner.
+ * same path as a learner. With a null slug, the server shows its home page.
  */
-export async function start(binary = BINARY): Promise<Running> {
+export async function start(slug: string | null = SLUG, binary = BINARY): Promise<Running> {
   const fixture = build();
-  const child = spawn(binary, [SLUG, '--no-open', '--port', '0'], {
+  const child = spawn(binary, [...(slug ? [slug] : []), '--no-open', '--port', '0'], {
     cwd: fixture.repo,
     env: env({ NO_COLOR: '1' }),
   });

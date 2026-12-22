@@ -23,7 +23,7 @@ use qlearn::agent::client::{Client, Refusal};
 use qlearn::agent::{self, Claim, Home, socket};
 use qlearn::api::{self, AppState, auth};
 use qlearn::events::Events;
-use qlearn::model::{Course, CourseChange, CourseStatus, Export, Point, QuizMode};
+use qlearn::model::{Course, CourseChange, CourseStatus, Export, Point, QuizMode, Session};
 use qlearn::root::Root;
 use qlearn::status::{self, Agent, Snapshot, Terminal};
 use qlearn::store::{self, Store};
@@ -84,17 +84,32 @@ async fn main() -> Result<()> {
     // before the course is opened, so a new slug creates nothing.
     // With no `.learn/`, no server runs, and the claim would make one:
     // outside a repository, a stray one takes every course below it.
-    if !store.dir().exists() {
+    let made = !store.dir().exists();
+    if made && cli.slug.is_some() {
         store.check_open(cli.slug.as_deref())?;
     }
     let Some(claim) = agent::claim(&home)? else {
         return report_running(&home, cli.slug.as_deref()).await;
     };
 
-    let started = trace::start();
-    let mut course = store.open(cli.slug.as_deref(), OffsetDateTime::now_utc())?;
-    api::settle(&store, &mut course)?;
+    let made = made.then(|| store.dir().to_path_buf());
+
     // Outside a repository, the server writes nothing to git.
+    let Some(slug) = cli.slug.as_deref() else {
+        if let Some(git) = root.git() {
+            store::exclude(git).await?;
+        }
+        if cli.verbose {
+            print!("{}", store.listing()?);
+            println!();
+        }
+        let app = |token, port| api::home::app(root, store, token, port);
+        return serve(cli.port, app, cli.no_open, &home, claim, made).await;
+    };
+
+    let started = trace::start();
+    let mut course = store.open(Some(slug), OffsetDateTime::now_utc())?;
+    api::settle(&store, &mut course)?;
     if let Some(git) = root.git() {
         store::exclude(git).await?;
     }
@@ -106,9 +121,13 @@ async fn main() -> Result<()> {
     }
 
     let current = store.current(&course)?;
-    let state = |token, port| AppState::new(root, store, course, current, token, port);
+    let app = |token, port| {
+        let state = AppState::new(root, store, course, current, token, port);
+        let events = state.events.clone();
+        (api::app(state), events)
+    };
 
-    serve(cli.port, state, cli.no_open, &home, claim).await
+    serve(cli.port, app, cli.no_open, &home, claim, made).await
 }
 
 /// Run a command of the agent. None when the command is another one.
@@ -439,7 +458,13 @@ async fn hold(home: &Home, slug: &str) -> Result<Option<Claim>> {
         return Ok(Some(claim));
     }
     match agent::running_soon(home).await {
-        Some((_, session)) if session.course.slug != slug => Ok(None),
+        // The learner may open this course from the home page at any time.
+        Some((client, Session { course: None, .. })) => bail!(
+            "stop qlearn first, with Ctrl-C in its terminal: its page at {} may open this \
+             course",
+            client.address().url()
+        ),
+        Some((_, session)) if session.course.as_ref().is_some_and(|c| c.slug != slug) => Ok(None),
         Some((client, _)) => bail!(
             "stop the server of the course {slug} first, with Ctrl-C in its terminal: it \
              runs at {}",
@@ -457,7 +482,17 @@ async fn report_running(home: &Home, asked: Option<&str>) -> Result<()> {
              suspended: it holds the worktree but does not answer"
         );
     };
-    let slug = &session.course.slug;
+    let Some(course) = &session.course else {
+        println!(
+            "qlearn already runs on this worktree, with no course open yet, at {}",
+            client.address().url()
+        );
+        if let Some(asked) = asked {
+            println!("Open or start the course {asked} in that page.");
+        }
+        return Ok(());
+    };
+    let slug = &course.slug;
 
     println!(
         "qlearn already runs on this worktree, with the course {slug}, at {}",
@@ -472,14 +507,15 @@ async fn report_running(home: &Home, asked: Option<&str>) -> Result<()> {
 /// The claim is a parameter, so it is dropped after `Leftovers`: no other
 /// server may start before the files of this one are gone.
 ///
-/// `state` makes the state of the server once the token and the port are
-/// known.
+/// `app` makes the routes and the events of the server once the token and
+/// the port are known. `made` is `.learn/`, when this server made it.
 async fn serve(
     port: u16,
-    state: impl FnOnce(String, u16) -> AppState,
+    app: impl FnOnce(String, u16) -> (axum::Router, Arc<Events>),
     no_open: bool,
     home: &Home,
     _claim: Claim,
+    made: Option<PathBuf>,
 ) -> Result<()> {
     // First, before any file is made: a signal that came before the
     // handlers would kill the process and leave its files behind.
@@ -489,6 +525,7 @@ async fn serve(
         address: None,
         socket: None,
         worktree_socket: None,
+        made,
     };
 
     // The loopback address only. Never another interface.
@@ -497,9 +534,7 @@ async fn serve(
         .context("cannot listen on the loopback address")?;
     let addr = listener.local_addr()?;
     let token = auth::new_token();
-    let state = state(token.clone(), addr.port());
-    let events = state.events.clone();
-    let app = api::app(state);
+    let (app, events) = app(token.clone(), addr.port());
 
     // The way in for an agent in a sandbox. The course works without it,
     // so a socket that cannot be made only gives a warning.
@@ -675,6 +710,8 @@ struct Leftovers<'a> {
     address: Option<Address>,
     socket: Option<PathBuf>,
     worktree_socket: Option<PathBuf>,
+    /// `.learn/`, when this server made it.
+    made: Option<PathBuf>,
 }
 
 impl Drop for Leftovers<'_> {
@@ -684,6 +721,11 @@ impl Drop for Leftovers<'_> {
         }
         for path in [&self.socket, &self.worktree_socket].into_iter().flatten() {
             socket::clear(path);
+        }
+        // Only an empty directory goes: the learner opened no course, and a
+        // stray `.learn/` would take the courses of the directories below.
+        if let Some(dir) = &self.made {
+            let _ = std::fs::remove_dir(dir);
         }
     }
 }

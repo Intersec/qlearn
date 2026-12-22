@@ -4,7 +4,7 @@
 // passes or fails here, it only makes the interface visible.
 
 import { chromium } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import config from '../playwright.config.ts';
@@ -25,6 +25,7 @@ import {
   SPLIT_VOTE_SVG,
   SYLLABUS,
 } from './agent.ts';
+import { OLD_COURSE } from './home.ts';
 import { start } from './server.ts';
 
 const OUT = join(import.meta.dirname, '.shots');
@@ -34,6 +35,29 @@ mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch(config.use?.launchOptions);
 
 for (const scheme of ['light', 'dark'] as const) {
+  // The home page, with a course of an earlier day.
+  const home = await start(null);
+  mkdirSync(join(home.fixture.repo, '.learn', 'event-loop'), { recursive: true });
+  writeFileSync(
+    join(home.fixture.repo, '.learn', 'event-loop', 'course.json'),
+    JSON.stringify(OLD_COURSE),
+  );
+  const tab = await browser.newPage({
+    viewport: { width: 1600, height: 1000 },
+    colorScheme: scheme,
+  });
+  try {
+    await tab.goto(home.url);
+    await tab.getByLabel('What do you want to learn?').fill('Raft elections');
+    await tab.screenshot({ path: join(OUT, `${scheme}-home.png`) });
+    await tab.getByRole('button', { name: 'Start the course' }).click();
+    await tab.locator('.empty').waitFor();
+    await tab.screenshot({ path: join(OUT, `${scheme}-home-started.png`) });
+  } finally {
+    await tab.close();
+    await home.stop();
+  }
+
   // A server per theme: the loop moves the course forward, and each theme
   // walks it from the start.
   const server = await start();

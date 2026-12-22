@@ -1,0 +1,12 @@
+---
+source: crates/qlearn/src/api/home.rs
+expression: started
+---
+{
+  "goal": "Review a change.",
+  "profile": "- Level: knows the theory\n- Length: short course\n",
+  "quizMode": "current",
+  "slug": "raft-the-election",
+  "status": "new",
+  "title": "Raft: the élection"
+}

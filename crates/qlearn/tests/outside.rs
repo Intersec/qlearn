@@ -228,6 +228,20 @@ async fn a_course_opens_with_no_git() {
     assert!(interrupt(server).await.success());
 }
 
+/// The home page needs `.learn/` for its address and its socket. When the
+/// learner starts no course there, nothing stays.
+#[tokio::test]
+async fn a_home_page_with_no_course_leaves_no_store() {
+    let paper = paper();
+    let mut server = paper.qlearn(&paper.dir, &["--no-open"]).spawn().unwrap();
+    read_url(&mut server).await;
+    assert!(paper.dir.join(".learn/server.json").is_file());
+
+    assert!(interrupt(server).await.success());
+
+    assert!(!paper.dir.join(".learn").exists());
+}
+
 /// A command that fails leaves no `.learn/`: outside a repository, a
 /// course started below would take a stray one above as its own.
 #[tokio::test]
@@ -235,8 +249,7 @@ async fn a_failed_command_leaves_no_store() {
     let paper = paper();
 
     for args in [
-        &["--no-open"][..],
-        &["Bad Slug", "--no-open"],
+        &["Bad Slug", "--no-open"][..],
         &["export"],
         &["export", "--json"],
         &["export", "cheatsheet"],

@@ -4,12 +4,30 @@
 //! does not stop another user on this one, or a page in another tab. A token
 //! does.
 
+use std::sync::Arc;
+
 use axum::extract::{Request, State};
 use axum::http::{Method, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-use super::{ApiError, AppState};
+use super::ApiError;
+
+/// What the guard checks: the token, and the port that names the cookie.
+#[derive(Clone)]
+pub struct Keys {
+    pub token: Arc<String>,
+    pub port: u16,
+}
+
+impl Keys {
+    pub fn new(token: String, port: u16) -> Self {
+        Self {
+            token: Arc::new(token),
+            port,
+        }
+    }
+}
 
 /// The cookie that the first page load leaves behind, for the server on
 /// `port`.
@@ -31,8 +49,8 @@ pub fn new_token() -> String {
 
 /// Let the request through when it carries the token, as a query parameter
 /// or as the cookie that the first load set.
-pub async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let token = state.token.as_bytes();
+pub async fn guard(State(keys): State<Keys>, request: Request, next: Next) -> Response {
+    let token = keys.token.as_bytes();
     let from_query = query_tokens(&request).any(|t| same(t.as_bytes(), token));
     let from_cookie = cookies(&request).any(|value| same(value.as_bytes(), token));
 
@@ -44,7 +62,7 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
         )
         .into_response();
     }
-    if !from_this_site(&request, state.port) {
+    if !from_this_site(&request, keys.port) {
         return ApiError::forbidden(
             "a write must come from the page of this server, not from another site".to_owned(),
         )
@@ -57,8 +75,8 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
     if from_query && !from_cookie {
         let value = format!(
             "{}={}; Path=/; SameSite=Strict; HttpOnly",
-            cookie_name(state.port),
-            state.token
+            cookie_name(keys.port),
+            keys.token
         );
         if let Ok(value) = value.parse() {
             response.headers_mut().insert(header::SET_COOKIE, value);

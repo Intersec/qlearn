@@ -5,6 +5,7 @@
 //! of the agent never have to guess what came back.
 
 pub mod auth;
+pub mod home;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -62,12 +63,13 @@ impl AppState {
     /// `current` is the page that the agent pushed last, as the store says.
     pub fn new(
         root: Root,
-        store: Store,
+        store: impl Into<Arc<Store>>,
         course: Course,
         current: Option<String>,
         token: String,
         port: u16,
     ) -> Self {
+        let store = store.into();
         let notes = Notes::of(&store, &course.slug);
         Self {
             token: Arc::new(token),
@@ -75,7 +77,7 @@ impl AppState {
             notes: Arc::new(notes),
             course: Arc::new(RwLock::new(course)),
             current: Arc::new(Mutex::new(current)),
-            store: Arc::new(store),
+            store,
             root,
             events: Arc::new(Events::default()),
             broken: Arc::default(),
@@ -96,9 +98,17 @@ impl AppState {
 /// what carries the token and takes the cookie back, so a page served
 /// outside the guard would never get one, and every API call would fail.
 pub fn app(state: AppState) -> Router {
+    let keys = auth::Keys {
+        token: state.token.clone(),
+        port: state.port,
+    };
+
     Router::new()
         .route("/api/session", get(session))
         .route("/api/events", get(wait_events))
+        // A tab that still shows the home page, once a course is open.
+        .route("/api/courses", post(course_open))
+        .route("/api/courses/{slug}/open", post(course_open))
         .route("/api/course", patch(change_course))
         .route("/api/status", put(set_status))
         .route("/api/syllabus", put(write_syllabus))
@@ -123,7 +133,7 @@ pub fn app(state: AppState) -> Router {
         .route("/api/cheatsheet.md", get(cheatsheet_markdown))
         .method_not_allowed_fallback(method_not_allowed)
         .fallback(interface)
-        .layer(middleware::from_fn_with_state(state.clone(), auth::guard))
+        .layer(middleware::from_fn_with_state(keys, auth::guard))
         .layer(middleware::from_fn(timed))
         .with_state(state)
 }
@@ -193,6 +203,10 @@ async fn method_not_allowed(method: axum::http::Method, uri: axum::http::Uri) ->
     ApiError::method_not_allowed(format!("{} does not take {method}", uri.path()))
 }
 
+async fn course_open() -> ApiError {
+    ApiError::course_open()
+}
+
 async fn session(State(state): State<AppState>) -> Json<Session> {
     let course = state.course.read().await;
     let (choices, choices_error) = match state.store.load_choices(&course.slug) {
@@ -211,7 +225,8 @@ async fn session(State(state): State<AppState>) -> Json<Session> {
     course.findings = course.findings.iter().map(crate::finding::view).collect();
 
     Json(Session {
-        course,
+        course: Some(course),
+        courses: None,
         current: state.current(),
         version: crate::version::LONG.to_owned(),
         choices,
@@ -1488,13 +1503,20 @@ async fn wait_events(
     State(state): State<AppState>,
     query: Result<Query<EventsQuery>, QueryRejection>,
 ) -> Result<Json<Batch>, ApiError> {
+    hold_events(&state.events, query).await
+}
+
+async fn hold_events(
+    events: &Events,
+    query: Result<Query<EventsQuery>, QueryRejection>,
+) -> Result<Json<Batch>, ApiError> {
     let Query(query) = query.map_err(|rejection| ApiError::bad_request(rejection.body_text()))?;
-    let mut agent = (query.who == Some(Who::Agent)).then(|| state.events.agent_waits());
-    let page = (query.who == Some(Who::Page)).then(|| state.events.page_waits());
+    let mut agent = (query.who == Some(Who::Agent)).then(|| events.agent_waits());
+    let page = (query.who == Some(Who::Page)).then(|| events.page_waits());
 
     let mut batch = match &page {
         Some(page) => page.after(query.after, events::HOLD).await,
-        None => state.events.after(query.after, events::HOLD).await,
+        None => events.after(query.after, events::HOLD).await,
     };
     // Reached only when the agent did not hang up, which drops this future.
     match &mut agent {
@@ -1539,6 +1561,24 @@ impl ApiError {
             status: StatusCode::CONFLICT,
             code: "conflict",
             message,
+        }
+    }
+
+    /// A tab of the home page asks for a course, and this server has one.
+    fn course_open() -> Self {
+        Self::conflict(
+            "a course is open on this server already. Reload the page to see it".to_owned(),
+        )
+    }
+
+    /// The learner is still on the home page.
+    fn no_course() -> Self {
+        Self {
+            status: StatusCode::CONFLICT,
+            code: "noCourse",
+            message: "no course is open yet. The learner starts or opens one in the page of \
+                      qlearn. `qlearn wait --after 0` waits for it"
+                .to_owned(),
         }
     }
 

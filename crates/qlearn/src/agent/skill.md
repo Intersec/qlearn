@@ -62,71 +62,95 @@ terminal has its place in the page:
 | A list of problems found in the code | A finding, with `qlearn finding` |
 | A sketch in ASCII | A diagram, or a table |
 
-Before the server runs, your terminal is the only place to ask for the
-subject. After that, ask in the page only. If the learner types a question
+Before a course is open, your terminal is the only place to talk to the
+learner. After that, ask in the page only. If the learner types a question
 in your terminal, answer it in a thread. Until a page has content, the
 server refuses a thread: answer in your terminal, or with `qlearn status`
 for a short answer.
 
 ## Start
 
-One server runs per worktree, with one course. The course lives in
-`.learn/<slug>/`. The slug is a short name of the subject, in lowercase
-letters, digits and hyphens, such as `raft-election`.
+One server runs per worktree, with one course. The learner starts it with
+`qlearn`, in their own terminal, from the worktree. The page then asks for
+the subject, the goal, the level, the length and the quiz mode, or opens a
+course of `.learn/`. You get the answers from your first `qlearn wait`, so
+never ask for them again.
 
-1. Ask the learner for the subject, then pick the slug. If `qlearn list`
-   lists a course on this subject, resume it (see "Resume a course").
-2. The learner starts the server in their own terminal, from the worktree:
+1. Look for a server and its course:
 
    ```sh
-   qlearn <slug>
+   qlearn status ""
    ```
 
-   Outside a git repository, the learner starts it from the directory of
-   the course (see "A subject with no code"). It creates the course when
-   it is new, opens the page in the browser, and prints its address. Ask
-   the learner to run it, and to tell you when the page is open.
-   - If your commands do not run in a sandbox, you may start it yourself,
-     in the background, from the worktree, or from the directory of the
-     course outside a repository.
-   - If your commands run in a sandbox or in a container, never start the
-     server yourself. A server that starts there runs in a network of its
-     own, and the browser of the learner cannot reach it. Your commands
-     reach the server of the learner through its Unix socket, under `/tmp`
-     or in `.learn/`, with nothing to configure.
-   - If a server already runs on this worktree, `qlearn` prints its course
-     and its address, and stops. That is not an error. If its course is
-     your slug, use that server. If it is another course, ask the learner
-     to stop that server with Ctrl-C and to run `qlearn <slug>` again.
-     Write nothing until the server runs on your slug: each command goes
-     to the course of the server.
-3. Give the course its title, and its goal if the learner gave it:
+   - **`no qlearn server runs on this worktree`.** Ask the learner to run
+     `qlearn` and to fill in the page that it opens. They do not need to
+     come back to your terminal. Go to step 2.
+   - **`no course is open yet`.** The learner is still on the first page. Go
+     to step 2.
+   - **It prints a status.** A course is open. Read it with
+     `qlearn export --json`. If its `status` is `new`, nothing is written
+     yet: go to step 3. Otherwise, go to "Resume a course".
+2. Wait for the course, in the background, with `qlearn wait --after 0`. It
+   attaches to the server as soon as the learner starts it. It returns a
+   request of kind `start` when the learner starts or opens a course in the
+   page. Its `detail.course` holds the `slug`, the `title`, the `goal`, the
+   `profile` with the level and the length, the `quizMode`, and the
+   `status`. If the status is not `new`, go to "Resume a course". Keep the
+   `next` and the `server` of this wait for the loop. If the wait returns
+   no `start`, do step 1 again: a server that the learner started with
+   `qlearn <slug>` sends none.
+3. Check that the course has what you need. The title is the subject, and
+   the profile holds the level and the length. If the profile is empty, the
+   learner started the server with `qlearn <slug>`, which asks nothing. Then
+   ask for the subject if the slug does not say it, write the title and the
+   goal, and ask the rest with a choice (see "Know the learner"):
 
    ```sh
    qlearn course --title "<subject>" --goal "<what the learner wants>"
    ```
 
-   The error `no qlearn server runs on this worktree` means that the
-   server does not run yet: ask the learner to start it, then run the
-   command again.
-4. Ask the level of the learner, the length of the course and the quiz
-   mode with a choice (see "Know the learner"), then start the loop with `qlearn wait --after 0`
-   (see "The loop").
-5. Start the research at once, in the background, while the learner
-   answers (see "Research").
-6. When the answer comes, write the profile into the course, and mark it
-   as running:
+4. Say what you do, then start the research (see "Research"). The page shows
+   the text to the learner, who waits for the first page:
 
    ```sh
-   qlearn course --profile "<background, level and length>" --quiz-mode <mixed|current> --status running
+   qlearn status "Reading the code of the election"
    ```
 
-   If the learner gave the goal in the choice, write it too, with
-   `--goal`.
+5. Write the profile into the course, and mark it as running. Keep the level
+   and the length, and add the background (see "Know the learner"):
 
-7. Plan the syllabus (see "Plan the course"), and write it (see "The
+   ```sh
+   qlearn course --profile "<level, length and background>" --status running
+   ```
+
+6. Plan the syllabus (see "Plan the course"), and write it (see "The
    syllabus").
-8. Push the first page (see "Push a page"), then go on with the loop.
+7. Push the first page (see "Push a page"), then go on with the loop.
+
+Who starts the server:
+
+- If your commands run in a sandbox or in a container, only the learner
+  starts it. A server that starts there runs in a network of its own, and
+  the browser of the learner cannot reach it. Your commands reach the
+  server of the learner through its Unix socket, under `/tmp` or in
+  `.learn/`, with nothing to configure.
+- If your commands do not run in a sandbox, you may start it yourself, in
+  the background, from the worktree, or from the directory of the course
+  outside a repository.
+- If a server already runs on this worktree, `qlearn` prints its address,
+  and its course if one is open, and stops. That is not an error. If the
+  course is not the one that the learner wants, ask them to stop that server
+  with Ctrl-C and to run `qlearn` again. Until then, write nothing: each
+  command goes to the course of the server.
+
+If the learner already named the subject in your terminal, ask them to type
+it in the page, or to run `qlearn <slug>` with a slug that you give. The slug
+is a short name of the subject, in lowercase letters, digits and hyphens,
+such as `raft-election`.
+
+The course lives in `.learn/<slug>/`. Outside a git repository, the learner
+starts the server from the directory of the course (see "A subject with no
+code").
 
 Keep your research notes in `.learn/<slug>/notes/`, with your own tools.
 It is the only place under `.learn/` that you write without a command.
@@ -138,7 +162,8 @@ learner asks to go on with a course that `qlearn list` lists, or when your
 context was reset in the middle of a course:
 
 1. The server must run on the course. If it does not, ask the learner to
-   start it with `qlearn <slug>`, as in "Start". If `qlearn` prints that
+   run `qlearn` and to open the course in the page, or to run
+   `qlearn <slug>`, as in "Start". If `qlearn` prints that
    a server runs on another course, ask the learner to stop it, as in
    "Start", and write nothing until the server runs on this course.
 2. Read the whole course:
@@ -188,20 +213,22 @@ context was reset in the middle of a course:
    that the quiz works better from that date. A new course needs a new
    slug, unless the learner deletes this course first (see "The end"). To
    start it, ask the learner to stop the server with Ctrl-C and to run
-   `qlearn <new-slug>`, then go on as in "Start".
+   `qlearn`, then go on as in "Start".
 6. Start the loop with `qlearn wait --after 0`. A request that you
    answered before the reset may come back: the export says whether it is
    done.
 
 ## Know the learner
 
-The course is built for its learner. Before you plan the syllabus, find
-out:
+The course is built for its learner. A course that the learner started in
+the page already holds the level, the length and the quiz mode, and the
+goal if the learner gave one. Do not ask for them again. Before you plan the
+syllabus, know:
 
 - **The goal.** Why does the learner want this subject? Examples: review a
   change, fix a bug, own a module, general knowledge. If the subject names
   tickets, commits or changes under review, the goal probably involves
-  them. If the goal is not clear, ask it in the choice below.
+  them.
 - **The background.** Read the history of the learner in the repository:
 
   ```sh
@@ -212,18 +239,18 @@ out:
   Do the same in the submodules that matter. It shows the areas that the
   learner knows well, so you can build on them: "this works like the
   parser that you know".
-- **The level on this subject.** Ask it with a choice, with options such
+- **The level on this subject.** To ask it, use a choice with options such
   as "Never heard of it", "I know the theory" and "I know some of the
   code". If you are not sure, start from scratch. A learner who knows the
   basics says so quickly.
-- **The length of the course.** Ask it in the same choice as the level,
-  with two options:
+- **The length of the course.** To ask it, use the same choice as the
+  level, with two options:
   - **Short**, with the description "2 or 3 lessons: the essentials."
   - **Complete**, with the description "As many lessons as the subject
     needs."
 
   Put Short first if the subject is small, Complete first otherwise.
-- **The quiz mode.** Ask it in the same choice as the level, with two
+- **The quiz mode.** To ask it, use the same choice as the level, with two
   options:
   - **Mixed**, with the description "Each quiz also asks one question on
     an earlier lesson. You remember the course longer."
@@ -233,16 +260,16 @@ out:
   Put Mixed first. The free text of the learner may change what they
   picked.
 
-Ask these questions before any page exists, so leave `page` out of the
-choice (see "Choices"). Write the answer into the course with
-`qlearn course --profile ... --quiz-mode ...`, and add `--goal` if the
-learner gave the goal in the choice. The profile holds the length, such
+If the course does not hold the level, the length and the quiz mode, ask
+all three with one choice, and the goal if it is not clear. Do so before any
+page exists, so leave `page` out of the choice (see "Choices"). Write the
+answer into the course with `qlearn course --profile ... --quiz-mode ...`,
+and add `--goal` if the learner gave the goal in the choice. The profile holds the length, such
 as "short course". The quiz mode takes `mixed` or `current`.
 
 ## Research
 
-Start the research at once, in the background, while the learner answers
-the choice.
+Start the research as soon as you know the subject, in the background.
 
 1. **Read the existing docs first.** Look for developer docs on the
    subject: files under `doc/` or `docs/`, READMEs, the comments at the
@@ -535,7 +562,7 @@ book. Teach them as any other course, inside a repository or outside one.
   course then lives in the nearest directory, from the current directory
   up, that holds `.learn/`, or in the current directory. Ask the learner
   which directory to use, such as the directory of the paper. The learner
-  runs `qlearn <slug>` there. Run your commands from that directory or
+  runs `qlearn` there. Run your commands from that directory or
   from a directory below it.
 - **The sources take the place of the code.** Ask the learner for them: a
   paper, a spec, a URL that the learner opens, a book. Read each source
@@ -1127,7 +1154,10 @@ Repeat until the course is over:
    time, use `--after 0` alone, so that a **Next** that the learner presses
    before your first `wait` is not lost.
 2. When it returns, read the JSON:
-   - `events`: the requests of the learner. A request of kind `next` says
+   - `events`: the requests of the learner. A request of kind `start` says
+     that the learner started or opened a course (see "Start"). After
+     `--after 0` on a course that you already know, it is no news: go on. A
+     request of kind `next` says
      that the learner pressed **Next** (see "Next"). A request of kind
      `broken` says that the page cannot draw a diagram (see "A broken
      diagram"). A request of kind `answer` says that the learner answered

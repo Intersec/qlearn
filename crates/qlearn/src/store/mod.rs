@@ -18,7 +18,7 @@ use time::OffsetDateTime;
 use crate::cheatsheet::CheatsheetFile;
 use crate::choice::StoredChoosing;
 use crate::git::exec::Git;
-use crate::model::{self, Block, Course, ImageType, Line, Page, PageKind, Point};
+use crate::model::{self, Block, Course, CourseEntry, ImageType, Line, Page, PageKind, Point};
 use crate::quiz::StoredQuiz;
 use crate::thread::StoredThread;
 
@@ -252,6 +252,54 @@ impl Store {
             &self.course_dir(&course.slug).join("course.json"),
             text.as_bytes(),
         )
+    }
+
+    /// The courses as the home page lists them, the last changed first.
+    pub fn entries(&self) -> Result<Vec<CourseEntry>> {
+        let mut entries = Vec::new();
+        for slug in self.slugs()? {
+            let problem = match self.find(&slug) {
+                Ok(Found::Course(course)) => {
+                    entries.push(CourseEntry {
+                        slug,
+                        title: course.title,
+                        status: Some(course.status),
+                        updated: Some(course.updated),
+                        problem: None,
+                    });
+                    continue;
+                }
+                // Its course.json went away since `slugs()`.
+                Ok(Found::Nothing | Found::Foreign | Found::Link) => continue,
+                Ok(Found::Newer(_)) => "written by a newer qlearn: upgrade qlearn",
+                Ok(Found::Corrupt(_)) | Err(_) => "its course.json is not readable",
+            };
+            entries.push(CourseEntry {
+                title: slug.clone(),
+                slug,
+                status: None,
+                updated: None,
+                problem: Some(problem.to_owned()),
+            });
+        }
+        // RFC 3339 in UTC sorts as text. A course with no date goes last.
+        entries.sort_by(|a, b| b.updated.cmp(&a.updated));
+        Ok(entries)
+    }
+
+    /// A slug for a new course on `subject`, which names no directory of
+    /// `.learn/` and no command.
+    pub fn free_slug(&self, subject: &str) -> String {
+        let base = slug_of(subject);
+        let taken = |slug: &String| {
+            // A link too, even one that leads nowhere.
+            fs::symlink_metadata(self.course_dir(slug)).is_ok() || self.check_command(slug).is_err()
+        };
+
+        std::iter::once(base.clone())
+            .chain((2..).map(|n| format!("{base}-{n}")))
+            .find(|slug| !taken(slug))
+            .expect("the numbers never run out")
     }
 
     /// The courses as `qlearn list` prints them.
@@ -1031,6 +1079,51 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     written
 }
 
+/// The longest slug made from a subject. The learner types it to open the
+/// course again.
+const SLUG_LENGTH: usize = 40;
+
+/// The words of a subject as a slug, cut after a whole word.
+fn slug_of(subject: &str) -> String {
+    let plain: String = subject.to_lowercase().chars().map(unaccented).collect();
+    let mut slug = String::new();
+    for word in plain
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        if slug.is_empty() {
+            slug.extend(word.chars().take(SLUG_LENGTH));
+        } else if slug.len() + 1 + word.len() <= SLUG_LENGTH {
+            slug.push('-');
+            slug.push_str(word);
+        } else {
+            break;
+        }
+    }
+
+    // A subject in another script leaves no letter.
+    match slug.is_empty() {
+        true => "course".to_owned(),
+        false => slug,
+    }
+}
+
+/// A lowercase letter with no accent, for the common letters of Western
+/// Europe. Any other character stays, and splits the words.
+fn unaccented(c: char) -> char {
+    match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+        'ç' => 'c',
+        'è' | 'é' | 'ê' | 'ë' => 'e',
+        'ì' | 'í' | 'î' | 'ï' => 'i',
+        'ñ' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+        'ù' | 'ú' | 'û' | 'ü' => 'u',
+        'ý' | 'ÿ' => 'y',
+        _ => c,
+    }
+}
+
 /// A slug names a directory, so it must never reach outside `.learn/`.
 fn is_slug(slug: &str) -> bool {
     !slug.is_empty()
@@ -1126,6 +1219,48 @@ mod tests {
     fn write(path: &Path, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_subject_gives_a_slug_that_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).refusing(["list".to_owned()]);
+        for (subject, slug) in [
+            ("Raft: the leader election", "raft-the-leader-election"),
+            ("L'élection du  leader", "l-election-du-leader"),
+            ("list", "list-2"),
+            ("选举", "course"),
+            ("../..", "course"),
+            (
+                "How the event loop of the server wakes up a worker",
+                "how-the-event-loop-of-the-server-wakes",
+            ),
+        ] {
+            assert_eq!(store.free_slug(subject), slug, "{subject}");
+            assert!(is_slug(slug) && slug.len() <= SLUG_LENGTH, "{slug}");
+        }
+        assert_eq!(store.free_slug(&"x".repeat(90)).len(), SLUG_LENGTH);
+
+        // A course and a directory of another tool are both left alone.
+        store.open(Some("raft"), at_new_year()).unwrap();
+        fs::create_dir(dir.path().join(".learn/raft-2")).unwrap();
+        assert_eq!(store.free_slug("Raft"), "raft-3");
+    }
+
+    #[tokio::test]
+    async fn the_entries_come_newest_first_and_say_what_cannot_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path());
+        store.open(Some("old"), at_new_year()).unwrap();
+        let later = at_new_year() + time::Duration::days(1);
+        store.open(Some("young"), later).unwrap();
+        write(&dir.path().join(".learn/broken/course.json"), "{");
+
+        let entries = store.entries().unwrap();
+        let slugs: Vec<_> = entries.iter().map(|entry| entry.slug.as_str()).collect();
+        assert_eq!(slugs, ["young", "old", "broken"]);
+        assert!(entries[0].problem.is_none());
+        assert!(entries[2].problem.is_some());
     }
 
     /// Every file under `dir`, relative to it, `.git` left out.

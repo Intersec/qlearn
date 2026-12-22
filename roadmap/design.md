@@ -21,16 +21,29 @@ One process, one binary, no runtime to install. The interface is inside the
 binary. The process stops with Ctrl-C. A closed page does not stop it, so
 the agent can go on and the learner can open the page again.
 
-**One server per worktree, one course per server.** `qlearn <slug>` opens
-the course `.learn/<slug>/`, and creates it when it does not exist. Without
-a slug, `qlearn` opens the only course of `.learn/`. A new course whose
+**The home page.** Without a slug, `qlearn` opens no course yet. The page
+lists the courses of `.learn/`, and asks what a new course needs: the
+subject, the goal, the level, the length and the quiz mode. The learner
+opens a course of the list or starts a new one, and the server then serves
+that course until it stops. The port, the token and the events do not
+change, so an agent that waits stays attached. Its `wait` returns a `start`
+request (section 8.3). The server makes the slug from the subject: its words
+in lowercase ASCII, 40 characters at most, then `-2`, `-3` and so on when
+the name is taken or is a command. A subject with no such word gives
+`course`. The profile of the new course holds the level and the length. If
+the learner opens no course and the server made `.learn/`, it removes the
+empty directory when it stops.
+
+**One server per worktree, one course per server.** `qlearn <slug>` skips
+the home page. It opens the course `.learn/<slug>/`, and creates it when it
+does not exist. A new course whose
 slug is the name of a command of the binary, such as `list` or `wait`, is
 refused: `qlearn list` runs the command, so that course could never open.
 The binary reads the names from its parser of the arguments, so a new
 command is refused too. A course made before its slug became a command
-still opens with `qlearn -- <slug>`. If `.learn/` holds several courses, it
-lists them and stops. If a server already answers on the worktree, `qlearn`
-prints its course and its URL, and stops. To open another course, the
+still opens with `qlearn -- <slug>`. If a server already answers on the
+worktree, `qlearn` prints its course, if one is open, and its URL, and
+stops. To open another course, the
 learner stops that server first.
 
 **A course outside a git repository.** A subject with no code, such as a
@@ -40,7 +53,7 @@ everywhere in this document:
 
 - It is the nearest directory, from the current directory up, that holds
   a `.learn/` directory. With none, it is the current directory, and
-  `qlearn <slug>` creates `.learn/` there. The agent commands find the
+  `qlearn` creates `.learn/` there. The agent commands find the
   server by the same walk, so they work from a directory below it.
 - Its id, for the socket, is computed as the id of a worktree, from its
   real path.
@@ -671,8 +684,9 @@ quote, under "On an earlier version of this page".
 
 The agent asks the learner to choose with `qlearn choose`. In the page, a
 choice replaces the dialogs that the agent opens in its terminal: the level,
-the length of the course and the quiz mode at the start, the next step at a checkpoint, the
-follow-up quiz at the end.
+the length of the course and the quiz mode of a course that the home page
+did not start, the next step at a checkpoint, the follow-up quiz at the
+end.
 
 ```json
 {
@@ -707,7 +721,9 @@ writer, and grants no permission.
 
 | Method and route | Who | What it does |
 |---|---|---|
-| `GET /api/session` | page | The course, the syllabus, the current page, the tool version, the id of the server |
+| `GET /api/session` | page | The course, the syllabus, the current page, the tool version, the id of the server. On the home page, `course` is `null` and `courses` lists the courses of `.learn/` |
+| `POST /api/courses` | page | Start a course from the home page. Body: `{ subject, goal, level, length, quizMode }`, with `level` one of `new`, `theory`, `code`, and `length` one of `short`, `complete`. Answers its slug, title, goal, profile, quiz mode and status |
+| `POST /api/courses/:slug/open` | page | Open a course of `.learn/` from the home page. The same answer |
 | `GET /api/pages/:id` | page | The blocks, the quizzes without their answers until answered, the threads |
 | `POST /api/pages/:id/next` | page | Ask the agent for the next page. Answers the request |
 | `PUT /api/reading` | page | The learner opened a page. Body: `{ page }`, a page with content. Answers it |
@@ -732,6 +748,11 @@ writer, and grants no permission.
 | `PUT /api/status` | agent | Say what the agent does. Body: `{ text }`. Answers `{ status }` |
 | `PUT /api/cheatsheet` | agent | Write the source of the cheatsheet |
 | `GET /api/export` | agent | The whole course as JSON, for a resume after a reset (section 8.4) |
+
+Before a course is open, only the interface, `GET /api/session`,
+`GET /api/events` and the two routes of `/api/courses` answer. Every other
+route gets 409 with the code `noCourse`. Once a course is open, the two
+routes of `/api/courses` get 409 with the code `conflict`.
 
 ### 8.1 The place in the fragment
 
@@ -769,7 +790,7 @@ type Event = {
       | 'thread' | 'reply' | 'choose' | 'finding' | 'cheatsheet' | 'idle'
       | 'answered'
       // the requests of the learner:
-      | 'next' | 'answer' | 'ask' | 'chosen' | 'broken';
+      | 'start' | 'next' | 'answer' | 'ask' | 'chosen' | 'broken';
   author: 'learner' | 'agent';
   page: string | null;
   id: string | null;        // the quiz, the thread, or the choice
@@ -782,13 +803,14 @@ and the number of the quiz in `id`. The other tabs of the page read the
 page again. `answered` is not a request. When the part is the last one, an
 `answer` request follows it.
 
-**A request** is an event of the learner that needs the agent: `next`,
+**A request** is an event of the learner that needs the agent: `start`, `next`,
 `answer`, `ask`, `chosen`, `broken`. `qlearn wait` returns on a request
 only. Each request in its output carries `detail`, so the agent needs no
 second command:
 
 | Request | `detail` |
 |---|---|
+| `start` | The course that the learner started or opened on the home page: its slug, title, goal, profile, quiz mode and status. A status other than `new` is a resume |
 | `next` | The page that the learner left |
 | `answer` | The quiz, the open answer, each choice with the option picked, `ok`, and the "Other" text |
 | `ask` | The thread, the id and the source of its block, or no block for a thread about the whole page |
@@ -940,12 +962,13 @@ format owes a version bump and a migration.
 **A directory without `course.json` is not a course of qlearn.** `qlearn`
 refuses it, and says to start a new course with a new slug. Another tool
 may have written that directory. Its files are not a contract. `qlearn
-list` and a bare `qlearn` skip it.
+list` and the home page skip it.
 
 ## 11. Command line
 
 ```
-qlearn [<slug>]               open a course, and create it when it is new
+qlearn                        open the home page: start a course, or open one
+qlearn <slug>                 open a course, and create it when it is new
 qlearn --no-open              start the server, print the URL, open nothing
 qlearn --port <n>             use a fixed port
 qlearn -v                     print the course before the URL
@@ -971,7 +994,8 @@ course stays in `.learn/`, and `qlearn <slug>` opens it again.
   takes the claim if it is free. Only the instant between that check and
   the removal stays open. A server that holds the claim and does not
   answer blocks it, because nothing tells which course it serves. A
-  `server.json` left by a server that died blocks nothing.
+  `server.json` left by a server that died blocks nothing. A server on its
+  home page blocks every delete, because it may open any course.
 - It names the directory, the title of the course, the number of pages,
   whether a cheatsheet exists, and the number of notes. It asks
   `[y/N]` on the terminal. With no terminal on standard input and no
@@ -988,9 +1012,8 @@ is `missed` or `partial`, in the order of section 5.3, or "Nothing to
 revisit.". `--json` prints the export of section 8.4. Both ask the server
 of the worktree. With no server, the command holds the claim of the
 worktree, so no server starts and writes the store meanwhile, and reads
-the store: the course is the only course of `.learn/`, as `qlearn` with no
-slug finds it. It writes nothing, and shows what a server would show after
-its start. With several courses, it says to open the course to export with
+the store: the course is the only course of `.learn/`. It writes nothing,
+and shows what a server would show after its start. With several courses, it says to open the course to export with
 `qlearn <slug>`. A server that holds the claim and does not answer in the
 few seconds that a second `qlearn` waits makes the command refuse. `cheatsheet` stays the word of
 `qlearn export cheatsheet`, so `export` takes no slug.
@@ -1058,7 +1081,8 @@ The procedure covers the teaching and the page. For the teaching, it says:
 
 For the page, it says:
 
-- How to start: the server, the sandbox case, the resume with
+- How to start: the server, the `start` request of the home page, the
+  sandbox case, the resume with
   `qlearn export --json`. After a reset, the agent reads the export,
   answers what waits, and pushes a recall checkpoint whose quiz asks
   about the first points of `qlearn points`.
@@ -1079,9 +1103,8 @@ install a newer release, and stops.
 **A skill of an organization.** An organization can wrap qlearn in a skill
 of its own. That skill adds its sources, such as tickets, a review server
 or internal docs, and its rules. Then it follows `qlearn skill`. If
-`qlearn` is on the PATH, that skill teaches through the page and asks the
-learner nothing about it. Without `qlearn`, it may keep a terminal mode of
-its own.
+the skill has a terminal mode of its own, it may ask the learner once which
+one they want. Without `qlearn`, it uses that mode.
 
 ## 13. Build and distribution
 

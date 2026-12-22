@@ -64,5 +64,5 @@ test('stop throws the whole repository away', async () => {
 });
 
 test('a binary that cannot start fails the start, with the reason', async () => {
-  await expect(start(join(tmpdir(), 'no-such-qlearn'))).rejects.toThrow(/make build/);
+  await expect(start(undefined, join(tmpdir(), 'no-such-qlearn'))).rejects.toThrow(/make build/);
 });

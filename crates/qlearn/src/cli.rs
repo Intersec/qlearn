@@ -10,8 +10,8 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
 
-    /// The course, `.learn/<slug>/`. It is created when it is new. The only
-    /// course of `.learn/` by default.
+    /// The course, `.learn/<slug>/`. It is created when it is new. Without
+    /// it, the page lists the courses and starts a new one.
     pub slug: Option<String>,
 
     /// Print the URL, open no browser.

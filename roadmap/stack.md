@@ -1611,6 +1611,45 @@ and can reach a socket in `.learn/`.
 - **An opt-in flag.** A learner would forget it, and the server would
   look like it does not run.
 
+## 2026-12-22 — A course starts in the page
+
+**Decision.** `qlearn` with no slug opens a home page. The learner starts a
+course there, or opens one of `.learn/`. The agent gets the course with a new
+request, `start`. Section 1 of the design says how. This answers issue #1.
+
+**Why.** To start a course, the learner invented a slug, opened an empty
+page, went back to the terminal to name the subject to the agent, then came
+back to the page to answer the first choice. Now they fill in one form, then
+run the agent once with no argument.
+
+**Rules.**
+
+- **`qlearn` with no slug always shows the home page**, even with one course
+  in `.learn/`. Before, it opened that course, and stopped when there were
+  none or several.
+- **`qlearn <slug>` does not change.** It skips the home page and sends no
+  `start` request.
+- **The server serves one course, once the learner opened it.** To change
+  course, the learner still stops it.
+- **The routes of a course do not know the home page.** The home page has its
+  own routes, and hands every request over once a course is open.
+- **The storage format does not change.** The level and the length go into
+  the `profile`, as the agent wrote them before.
+- **A skill of an organization may ask once whether the learner wants the
+  page**, when it has a terminal mode of its own. This replaces the rule of
+  2026-10-28 that it asks nothing: once a tool installs `qlearn` for
+  everybody, its presence on the PATH no longer says that the learner wants
+  the page.
+
+**Rejected:**
+
+- **Start the agent from qlearn.** The issue names it as a next step.
+  qlearn never starts an agent.
+- **Several courses in one server.** Each course would need its own events
+  and its own presence of the agent, for a need that nobody has yet.
+- **Ask for the slug in the page.** The learner knows the subject. The slug
+  only names a directory.
+
 ## Open questions
 
 None.

@@ -15,6 +15,8 @@ import type {
   ChosenAnswer,
   Choosing,
   Course,
+  CourseEntry,
+  CourseStart,
   Event,
   EventBatch,
   EventKind,
@@ -58,6 +60,8 @@ const RECORDS = new Set<EventKind>([
 
 export const useCourse = defineStore('course', () => {
   const course = ref<Course | null>(null);
+  /** The courses of the home page, or null once a course is open. */
+  const courses = ref<CourseEntry[] | null>(null);
   /** The version of the server, as `qlearn --version` says. */
   const version = ref('');
   /** The page that the agent pushed last. */
@@ -469,6 +473,10 @@ export const useCourse = defineStore('course', () => {
   async function reload() {
     const before = current.value;
     await readSession();
+    // The home page has no course to read yet.
+    if (!course.value) {
+      return;
+    }
     await readCheatsheet();
     const shown = page.value?.id;
     if (!shown) {
@@ -487,6 +495,7 @@ export const useCourse = defineStore('course', () => {
   async function readSession() {
     const session = await api.session();
     course.value = session.course;
+    courses.value = session.courses ?? null;
     current.value = session.current;
     version.value = session.version;
     choices.value = session.choices;
@@ -532,6 +541,29 @@ export const useCourse = defineStore('course', () => {
       openSheet('push');
     }
   }
+
+  /**
+   * Start a course on the home page, or open one of its list. Answers
+   * whether the server took it.
+   */
+  async function enter(send: () => Promise<unknown>): Promise<boolean> {
+    try {
+      await send();
+      error.value = null;
+      await reload();
+    } catch (e) {
+      fail(e);
+      // Another tab opened a course: show it.
+      if (e instanceof ApiError && e.code === 'conflict') {
+        await reload().catch(fail);
+      }
+      return false;
+    }
+    return true;
+  }
+
+  const startCourse = (start: CourseStart) => enter(() => api.start(start));
+  const openCourse = (slug: string) => enter(() => api.openCourse(slug));
 
   /** The learner opens a page: a link, or Next on a page that exists. */
   async function open(id: string) {
@@ -597,6 +629,13 @@ export const useCourse = defineStore('course', () => {
    * shows nothing yet opens it.
    */
   async function settle(events: Event[]) {
+    // The learner opened a course on the home page, maybe in another tab.
+    if (!course.value) {
+      if (events.some((event) => event.kind === 'start')) {
+        await reload();
+      }
+      return;
+    }
     let session = false;
     let again = false;
     let first: string | null = null;
@@ -773,6 +812,9 @@ export const useCourse = defineStore('course', () => {
 
   return {
     course,
+    courses,
+    startCourse,
+    openCourse,
     version,
     current,
     choices,

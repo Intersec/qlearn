@@ -5,6 +5,7 @@ import AgentPresence from './components/AgentPresence.vue';
 import CheatsheetView from './components/CheatsheetView.vue';
 import ChoiceView from './components/ChoiceView.vue';
 import FindingsView from './components/FindingsView.vue';
+import HomeView from './components/HomeView.vue';
 import PageView from './components/PageView.vue';
 import SyllabusView from './components/SyllabusView.vue';
 import type { QuizAnswer } from './api/types';
@@ -14,6 +15,7 @@ import { useCourse } from './stores/course';
 const store = useCourse();
 const {
   course,
+  courses,
   current,
   page,
   focus,
@@ -197,6 +199,13 @@ onBeforeUnmount(() => {
         </template>
       </SyllabusView>
       <main ref="pane" class="course">
+        <HomeView
+          v-if="courses && !course"
+          :courses="courses"
+          :presence="presence"
+          :start="store.startCourse"
+          :open="store.openCourse"
+        />
         <div v-if="openChoices.length" class="course-choices">
           <ChoiceView
             v-for="choice in openChoices"
@@ -258,6 +267,10 @@ onBeforeUnmount(() => {
         </template>
         <p v-else-if="course && presence === 'working'" role="status" class="preparing empty">
           The agent prepares the first page<template v-if="status">: {{ status }}</template>
+        </p>
+        <p v-else-if="course && !choosing && presence === 'absent'" class="empty">
+          The course is ready to start. Ask your agent to teach it: <code>/qlearn</code> in Claude
+          Code. The first page shows here when the agent writes it.
         </p>
         <p v-else-if="course && !choosing" class="empty">
           No page yet. The first page shows here when the agent writes it.

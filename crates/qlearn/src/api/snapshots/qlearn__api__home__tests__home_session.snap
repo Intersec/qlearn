@@ -1,0 +1,21 @@
+---
+source: crates/qlearn/src/api/home.rs
+expression: body
+---
+{
+  "choices": [],
+  "choicesError": null,
+  "course": null,
+  "courses": [
+    {
+      "problem": null,
+      "slug": "paxos",
+      "status": "new",
+      "title": "paxos",
+      "updated": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "current": null,
+  "server": "SERVER",
+  "version": "VERSION"
+}

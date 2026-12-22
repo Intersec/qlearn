@@ -30,6 +30,7 @@ tokio = { version = "1", features = [
     "signal",
     "time",
 ] }
+tower = { version = "0.5", features = ["util"] }
 two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
 
 [dev-dependencies]
@@ -43,4 +44,3 @@ tempfile = "3"
 # The clock of the tests is paused and moved forward: a presence of 30
 # minutes is tested in no time.
 tokio = { version = "1", features = ["test-util"] }
-tower = { version = "0.5", features = ["util"] }

@@ -181,6 +181,68 @@ async fn a_course_exported_and_reopened_after_a_restart_shows_everything() {
     assert!(interrupt(server).await.success());
 }
 
+/// The learner runs `qlearn` with no slug, an agent waits, and the learner
+/// starts the course in the page: the agent gets it with no slug to type.
+#[tokio::test]
+async fn a_course_started_on_the_home_page_reaches_an_agent_that_waits() {
+    let repo = build_repo();
+    let root = repo.path();
+    let mut server = qlearn(root, &["--no-open"]).spawn().unwrap();
+    let (_, token) = read_url(&mut server).await;
+
+    let early = run(root, &["export", "--json"], None).await;
+    assert_eq!(early.status.code(), Some(1), "{early:?}");
+    assert!(
+        stderr(&early).contains("no course is open yet"),
+        "{early:?}"
+    );
+    let second = run(root, &["raft", "--no-open"], None).await;
+    assert!(
+        stdout(&second).contains("with no course open yet"),
+        "{second:?}"
+    );
+
+    let waiting = tokio::spawn({
+        let root = root.to_owned();
+        async move { run(&root, &["wait", "--after", "0"], None).await }
+    });
+    let client = Client::new(address(root));
+    let start = json!({ "subject": "Raft elections", "level": "new", "length": "short",
+                        "quizMode": "mixed" });
+    client.post("/api/courses", &start).await.unwrap();
+
+    let waited = json_of(&waiting.await.unwrap());
+    let request = &waited["events"][0];
+    assert_eq!(request["kind"], "start", "{waited}");
+    assert_eq!(request["detail"]["course"]["slug"], "raft-elections");
+    let export = json_of(&run(root, &["export", "--json"], None).await);
+    assert_eq!(export["course"]["title"], "Raft elections");
+    teach(root).await;
+    // One server from the start to the end: the page keeps its address.
+    assert_eq!(address(root).token, token);
+    assert!(interrupt(server).await.success());
+    assert!(root.join(".learn/raft-elections/pages/1.md").is_file());
+}
+
+/// The home page may open any course, so none is deleted under it.
+#[tokio::test]
+async fn a_course_is_not_deleted_under_the_home_page() {
+    let repo = build_repo();
+    let root = repo.path();
+    let mut server = qlearn(root, &["raft", "--no-open"]).spawn().unwrap();
+    read_url(&mut server).await;
+    assert!(interrupt(server).await.success());
+    let mut server = qlearn(root, &["--no-open"]).spawn().unwrap();
+    read_url(&mut server).await;
+
+    let out = run(root, &["delete", "raft", "--yes"], None).await;
+
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("stop qlearn first"), "{out:?}");
+    assert!(root.join(".learn/raft/course.json").exists());
+    assert!(interrupt(server).await.success());
+}
+
 /// The learner saves the cheatsheet as Markdown with `qlearn export
 /// cheatsheet`, through the server or with none, before a delete.
 #[tokio::test]

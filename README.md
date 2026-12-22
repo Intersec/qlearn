@@ -35,8 +35,8 @@ the binary.
 ## Use
 
 ```sh
-qlearn raft-election            # open the course, and create it when it is new
-qlearn                          # open the only course of .learn/
+qlearn                          # start a course in the page, or open one
+qlearn raft-election            # open this course, and create it when it is new
 qlearn list                     # list the courses of .learn/
 qlearn export                   # the syllabus, the scores, the points to revisit
 qlearn export --json            # the whole course, as an agent reads it to resume
@@ -50,6 +50,11 @@ qlearn export cheatsheet        # the cheatsheet, as Markdown for a wiki
 | `--port <n>` | Use a fixed port |
 | `-v` | Print the course before the URL |
 | `--trace` | Print on standard error what the work costs |
+
+Run `qlearn` in your repository. The page asks what you want to learn, your
+level, the length of the course and the kind of quizzes, and lists the
+courses that you already have. Then run your agent once, such as `/qlearn` in
+Claude Code. It reads your answers and writes the first page.
 
 What the browser shows:
 
@@ -70,10 +75,8 @@ What the browser shows:
 - A **Copy** button beside Ask, on a block of text, a callout, an excerpt
   or a diagram. It copies the text, the code without the line numbers, or
   the Mermaid source of the diagram.
-- The choices that the agent asks you to make, such as your level at the
-  start or the next step. A choice shows at the end of a page, or above
-  the page. Your answers to the questions of the start stay in the
-  syllabus column.
+- The choices that the agent asks you to make, such as the next step. A
+  choice shows at the end of a page, or above the page.
 - A line in the top bar that says what the agent does now.
 - The grade of each point of an open question, under the debrief of its
   quiz.
@@ -132,8 +135,8 @@ which prints the procedure of the binary on your PATH: how to teach the
 course, and how to drive the page. So the skill and the binary are always
 the same release. A new release of qlearn needs no new copy of the skill.
 
-Then ask Claude to teach you a subject of your code base. qlearn has no
-terminal mode: the agent teaches the course through the page.
+Then run `qlearn`, fill in the page, and run `/qlearn` in Claude Code. qlearn
+has no terminal mode: the agent teaches the course through the page.
 
 An organization can wrap qlearn in a skill of its own. That skill adds its
 sources, such as tickets, a review server or internal docs, and its rules.

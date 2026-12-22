@@ -5,12 +5,14 @@ import type {
   Cheatsheet,
   ChosenAnswer,
   Choosing,
+  CourseStart,
   ErrorBody,
   Event,
   EventBatch,
   Page,
   Pick,
   Session,
+  StartedCourse,
   Thread,
 } from './types';
 
@@ -51,6 +53,18 @@ export function serverGone(error: unknown): boolean {
 
 export const api = {
   session: () => call<Session>('/api/session'),
+
+  /** Start a course from the home page. The server then serves it. */
+  start: (course: CourseStart) =>
+    call<StartedCourse>('/api/courses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(course),
+    }),
+
+  /** Open a course of `.learn/` from the home page. */
+  openCourse: (slug: string) =>
+    call<StartedCourse>(`/api/courses/${encodeURIComponent(slug)}/open`, { method: 'POST' }),
 
   page: (id: string) => call<Page>(`/api/pages/${encodeURIComponent(id)}`),
 

@@ -65,9 +65,46 @@ export interface Finding {
   checked: boolean;
 }
 
+/** A course of `.learn/`, as the home page lists it. */
+export interface CourseEntry {
+  slug: string;
+  /** The slug, when the course cannot be read. */
+  title: string;
+  status: CourseStatus | null;
+  /** RFC 3339. */
+  updated: string | null;
+  /** Why the course cannot open, or null. */
+  problem: string | null;
+}
+
+export type Level = 'new' | 'theory' | 'code';
+export type Length = 'short' | 'complete';
+
+/** What `POST /api/courses` takes: a new course, as the learner describes it. */
+export interface CourseStart {
+  subject: string;
+  goal: string;
+  level: Level;
+  length: Length;
+  quizMode: QuizMode;
+}
+
+/** What the home page gets for a course that it started or opened. */
+export interface StartedCourse {
+  slug: string;
+  title: string;
+  goal: string;
+  profile: string;
+  quizMode: QuizMode;
+  status: CourseStatus;
+}
+
 /** What `GET /api/session` answers. */
 export interface Session {
-  course: Course;
+  /** Null on the home page, before the learner opens a course. */
+  course: Course | null;
+  /** The courses of `.learn/`, on the home page only. */
+  courses?: CourseEntry[];
   /** The page that the agent pushed last, or null before the first push. */
   current: string | null;
   /** The release and the commit under it, as `qlearn --version` says. */
@@ -440,6 +477,7 @@ export type EventKind =
   // A part of a quiz that the learner sent, for the other tabs:
   | 'answered'
   // The requests of the learner:
+  | 'start'
   | 'next'
   | 'answer'
   | 'ask'

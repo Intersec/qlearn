@@ -83,6 +83,8 @@ function pushed(seq: number, page: string): Event {
 class FakeServer {
   pages = new Map<string, Page>();
   course: Course = courseOf([]);
+  /** No course is open yet: the server shows the home page. */
+  home = false;
   current: string | null = null;
   /** The choices that name no page, as the session sends them. */
   choices: Choosing[] = [];
@@ -119,7 +121,8 @@ class FakeServer {
       // A copy, as a fetch makes: Vue sees no change in the same object.
       const course = structuredClone(this.course);
       return {
-        course,
+        course: this.home ? null : course,
+        ...(this.home ? { courses: [] } : {}),
         current: this.current,
         version: '0.1.0 (test)',
         choices: this.choices,
@@ -248,6 +251,57 @@ async function started(): Promise<ReturnType<typeof useCourse>> {
   await vi.waitFor(() => expect(server.waits).toContain(10));
   return store;
 }
+
+describe('the home page', () => {
+  it('lists the courses, then shows the one that the learner starts', async () => {
+    server.home = true;
+    const store = await started();
+    expect(store.course).toBeNull();
+    expect(store.courses).toEqual([]);
+    expect(store.error).toBeNull();
+    expect(server.reads.cheatsheet).toBe(0);
+
+    vi.spyOn(api, 'start').mockImplementation(async () => {
+      server.home = false;
+      return {
+        slug: 'raft',
+        title: 'Raft',
+        goal: '',
+        profile: '',
+        quizMode: 'mixed',
+        status: 'new',
+      };
+    });
+    const sent = await store.startCourse({
+      subject: 'Raft',
+      goal: '',
+      level: 'new',
+      length: 'short',
+      quizMode: 'mixed',
+    });
+
+    expect(sent).toBe(true);
+    expect(store.course?.slug).toBe('raft');
+    expect(store.courses).toBeNull();
+  });
+
+  it('shows the course that another tab opened', async () => {
+    server.home = true;
+    const store = await started();
+
+    server.home = false;
+    server.push('1', 11);
+    server.send(
+      batch({
+        events: [{ seq: 11, kind: 'start', author: 'learner', page: null, id: null }],
+        next: 11,
+      }),
+    );
+
+    await vi.waitFor(() => expect(store.page?.id).toBe('1'));
+    expect(store.courses).toBeNull();
+  });
+});
 
 describe('the place', () => {
   it('opens the current page when the address names none', async () => {
